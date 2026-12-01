@@ -14,7 +14,11 @@ function when(body) {
 async function validatePatient(doctor_id, patient_id, appointment_id) {
   if (!patient_id || !await User.exists({ _id: patient_id, role: 'user' })) throw fail(404, 'Patient not found');
   const filter = { patient: patient_id, counselor: doctor_id, ...(appointment_id ? { _id: appointment_id } : {}) };
-  if (!await Appointment.exists(filter) && !await WalkinAppointment.exists({ doctor_id, patient_id })) throw fail(403, 'Patient is not linked to this doctor');
+  if (appointment_id) {
+    if (!await Appointment.exists(filter)) throw fail(403, 'Appointment does not belong to this patient and doctor');
+  } else if (!await Appointment.exists(filter) && !await WalkinAppointment.exists({ doctor_id, patient_id })) {
+    throw fail(403, 'Patient is not linked to this doctor');
+  }
 }
 export const createFollowUp = handle(async (req, res) => {
   const doctor_id = await scope(req);

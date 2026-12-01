@@ -80,6 +80,22 @@
 .doctor-info .delay-body { flex: 0 0 auto; height: auto; min-height: max-content; }
 @media(max-width:900px),(max-aspect-ratio:1/1) { .doctor-info, .doctor.has-pending .doctor-info { overflow: visible; } }
 
+/* The mobile token card grows with its contents, including long doctor names. */
+@media(max-width:900px),(max-aspect-ratio:1/1) {
+  .doctor:before { position:relative; inset:auto; width:auto; height:auto; grid-column:1; grid-row:1 / 7; margin:-24px -18px -12px; }
+  .doctor h2 { grid-row:1; }
+  .doctor .details { grid-row:2; }
+  .doctor .label:not(.next-label) { grid-row:3; }
+  .doctor .current { grid-row:4; }
+  .doctor .next-label { grid-row:5; }
+  .doctor .next { grid-row:6; white-space:normal; overflow-wrap:anywhere; }
+  .doctor .counts, .doctor .doctor-info { margin-inline:-18px; min-width:0; }
+}
+@media(max-width:600px) {
+  .doctor:before { margin:-20px -12px -12px; }
+  .doctor .counts, .doctor .doctor-info { margin-inline:-12px; }
+}
+
 /* Fit the three information cards together on a landscape display. */
 @media (min-width:901px) and (min-aspect-ratio:1/1) {
   .doctor-info { gap: clamp(8px, 1vh, 12px); }
