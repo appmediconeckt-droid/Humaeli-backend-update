@@ -23,12 +23,12 @@ export async function syncAppointmentFollowUp(record, source = 'online', insertO
   const walkin = source === 'walkin';
   const ref = walkin ? { walkin_id: data._id || data.id } : { appointment_id: data._id || data.id };
   const values = { doctor_id: walkin ? data.doctor_id : data.counselor,
-    patient_id: walkin ? data.patient_id : data.patient, patient_name: data.patient_name,
+    patient_id: walkin ? data.patient_id : data.patient, patient_name: data.patient_name, clinic_id: data.clinic_id || undefined,
     follow_up_date: new Date(day + 'T00:00:00+05:30'), reason: data.diagnosis || '',
     notes: data.additional_notes || data.advice || '',
   };
   for (const key of Object.keys(values)) if (values[key] === undefined) delete values[key];
-  await FollowUp.findOneAndUpdate(ref, insertOnly ? { $setOnInsert: { ...ref, ...values } } : { $set: values },
+  await FollowUp.findOneAndUpdate(ref, insertOnly ? { $setOnInsert: { ...ref, ...values, original_follow_up_date: values.follow_up_date } } : { $set: values, $setOnInsert: { original_follow_up_date: values.follow_up_date } },
     { upsert: true, returnDocument: 'after', runValidators: true });
   await (walkin ? WalkinAppointment : Appointment).updateOne({ _id: data._id || data.id }, { $set: { follow_up_synced: true } });
 }

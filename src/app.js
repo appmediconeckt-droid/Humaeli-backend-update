@@ -531,6 +531,18 @@ app.use("/api/admin/refunds", adminRefundRoutes);
 // Appointment history is retained.
 export const startDatabaseJobs = createDatabaseStartup(mongoose.connection, async () => {
   if (process.env.NODE_ENV === "test") return;
+  const { reconcileFollowUps } = await import('./services/followUpLifecycle.js');
+  let followUpRunning = false;
+  const runFollowUpReconciliation = async () => {
+    if (mongoose.connection.readyState !== 1 || followUpRunning) return;
+    followUpRunning = true;
+    try { await reconcileFollowUps(); }
+    catch (error) { console.error('Follow-up reconciliation failed:', error.message); }
+    finally { followUpRunning = false; }
+  };
+  const followUpInterval = setInterval(runFollowUpReconciliation, 5 * 60 * 1000);
+  followUpInterval.unref?.();
+  void runFollowUpReconciliation();
   await resetAllUsersPresence();
   const { reconcileDoctorSettlements } = await import('./services/doctorSettlementService.js');
   const doctorPayoutInterval = setInterval(() => {

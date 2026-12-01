@@ -48,8 +48,13 @@ export const WalkinAppointment = model('WalkinAppointment', 'walkin_appointments
 export const FollowUp = model('FollowUp', 'follow_ups', {
   doctor_id: ref(), patient_id: ref('User', false), appointment_id: ref('Appointment', false),
   walkin_id: ref('WalkinAppointment', false), patient_name: String,
+  clinic_id: ref('Clinic', false), original_follow_up_date: Date,
+  follow_up_appointment_id: ref('Appointment', false), follow_up_walkin_id: ref('WalkinAppointment', false),
+  actual_visit_date: Date, completed_at: Date, missed_at: Date,
+  reminder_for: String,
+  reschedule_history: [mongoose.Schema.Types.Mixed], status_history: [mongoose.Schema.Types.Mixed],
   follow_up_date: { type: Date, required: true }, follow_up_type: String, reason: String, notes: String,
-  status: { type: String, enum: ['pending', 'completed', 'cancelled'], default: 'pending' },
+  status: { type: String, enum: ['pending', 'upcoming', 'due_today', 'booked', 'arrived', 'in_progress', 'completed', 'missed', 'cancelled'], default: 'pending' },
 }, [[{ walkin_id: 1 }, { unique: true, sparse: true }]]);
 export const Leave = model('Leave', 'leaves', {
   user_id: ref(), doctor_id: ref('User', false), leave_type: requiredText,

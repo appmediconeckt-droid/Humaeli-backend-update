@@ -13,6 +13,14 @@ export const emitResourceUpdated = (resource, recipients = []) => {
 };
 
 export const emitAppointmentUpdated = (appointment, { displayChanged = true } = {}) => {
+  if (/^[0-9a-f]{24}$/i.test(String(appointment?._id || ''))) {
+    const field = appointment.doctor_id ? 'follow_up_walkin_id' : 'follow_up_appointment_id';
+    Promise.all([import('../models/clinicModels.js'), import('./followUpLifecycle.js')])
+      .then(async ([{ FollowUp }, { reconcileFollowUp }]) => {
+        const followUp = await FollowUp.findOne({ [field]: appointment._id }).lean();
+        if (followUp) await reconcileFollowUp(followUp);
+      }).catch(error => console.error('Follow-up appointment synchronization failed:', error.message));
+  }
   if (displayChanged) publishDisplayQueueChange({ doctorId: appointment?.counselor || appointment?.doctor_id });
   emitResourceUpdated('appointments', [
     appointment?.patient, appointment?.patient_id,
