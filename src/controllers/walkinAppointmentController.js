@@ -9,6 +9,7 @@ import { withAppointmentSlot, indiaDateTime, timeMinutes } from '../services/app
 import { notifyUpcomingQueuePatients, getConsultationTiming, findOtherActiveConsultation, emitQueueUpdated } from '../services/consultationTimingService.js';
 import { handle, doctorScope, pick, fail, jsonRecord, bool, dateOnly } from '../utils/clinicAccess.js';
 import { syncAppointmentFollowUp } from '../services/appointmentFollowUpService.js';
+import { saveCompletedVisit } from '../services/followUpAtomicService.js';
 import { emitAppointmentUpdated } from '../services/portalRealtimeService.js';
 import { normalizeAppointmentLifecycle } from '../services/appointmentLifecycle.js';
 const scope = req => doctorScope(req, req.query?.doctor_id || req.body?.doctor_id);
@@ -64,6 +65,7 @@ export const getWalkinAppointmentById = handle(async (req, res) => {
 export const updateWalkinAppointment = handle(async (req, res) => {
   const row = await WalkinAppointment.findOne({ _id: req.params.id, doctor_id: await scope(req) });
   if (!row) throw fail(404, 'Walk-in appointment not found');
+  const original = row.toObject?.({ depopulate: true });
   const data = pick(req.body, ['diagnosis', 'advice', 'additional_notes', 'symptoms', 'medicine', 'medicines', 'recommended_tests', 'recommendedTests']);
   if (data.medicine !== undefined && typeof data.medicine !== 'string') throw fail(400, 'medicine must be text');
   for (const field of ['medicines', 'recommended_tests', 'recommendedTests']) {
@@ -103,7 +105,7 @@ export const updateWalkinAppointment = handle(async (req, res) => {
   if (['cancelled', 'canceled', 'rejected'].includes(row.appointment_status)) await row.save();
   else await withAppointmentBooking({ doctorId: row.doctor_id, patientId: row.patient_id,
     phoneNumber: row.phone_number, appointmentDate: row.appointment_date,
-    appointmentTime: row.appointment_time, excludeId: row._id }, () => row.save());
+    appointmentTime: row.appointment_time, excludeId: row._id }, () => row.appointment_status === 'completed' ? saveCompletedVisit(row, original, 'walkin') : row.save());
   if (data.appointment_status) await notifyUpcomingQueuePatients(row);
   await emitQueueUpdated(row);
   if (data.follow_up_required || data.follow_up_date) await syncAppointmentFollowUp(row, 'walkin');

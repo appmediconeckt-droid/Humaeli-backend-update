@@ -1,6 +1,8 @@
 import Appointment from '../models/appointmentModel.js';
 import { createNotificationSafely } from './notificationService.js';
 import { emitAppointmentUpdated } from './portalRealtimeService.js';
+import { FollowUp } from '../models/clinicModels.js';
+import mongoose from '../persistence/mongoose.js';
 
 // Called only after a captured gateway payment or a successful wallet debit.
 // The conditional transition prevents retries from reopening completed visits
@@ -20,6 +22,12 @@ export async function confirmPaidAppointment(record) {
     if (existing.matchedCount === 0) throw new Error('Paid appointment could not be found. Please check payment confirmation again.');
   }
   if (result.modifiedCount === 1) {
+    if (mongoose.isObjectIdOrHexString(String(record.appointmentId))) {
+      try {
+        const followUp = await FollowUp.findOne({ follow_up_appointment_id: record.appointmentId, patient_id: record.userId }).lean();
+        if (followUp) await createNotificationSafely({ recipientId: record.userId, type: 'appointment', title: 'Follow-up booked', message: 'Your follow-up appointment is booked.', data: { followUpId: String(followUp._id), status: 'booked' }, actionUrl: '/user-dashboard' });
+      } catch (error) { console.error('Follow-up booking notification failed:', error.message); }
+    }
     await createNotificationSafely({
       recipientId: record.providerId,
       actorId: record.userId,
@@ -33,5 +41,5 @@ export async function confirmPaidAppointment(record) {
       global.io?.to(room).emit('appointmentBooked', { _id: record.appointmentId, status: 'pending' });
     }
   }
-  emitAppointmentUpdated({ patient: record.userId, counselor: record.providerId });
+  emitAppointmentUpdated({ _id: record.appointmentId, patient: record.userId, counselor: record.providerId });
 }

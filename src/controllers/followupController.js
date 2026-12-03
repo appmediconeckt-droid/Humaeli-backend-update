@@ -38,11 +38,12 @@ export const createFollowUp = handle(async (req, res) => {
     walkin = await WalkinAppointment.findOne({ _id: req.body.walkin_id, doctor_id }).lean();
     if (!walkin) throw fail(404, 'Walk-in patient not found');
   } else await validatePatient(doctor_id, req.body.patient_id, req.body.appointment_id);
+  const previousOnline = !walkin && req.body.appointment_id ? await Appointment.findById(req.body.appointment_id).lean() : null;
   const visitDate = when(req.body);
   const row = await FollowUp.create({ ...pick(req.body, fields.filter(field => field !== 'status')), doctor_id,
     patient_id: walkin ? walkin.patient_id || undefined : req.body.patient_id,
     patient_name: walkin?.patient_name, walkin_id: walkin?._id,
-    appointment_id: walkin ? undefined : req.body.appointment_id || undefined, clinic_id: walkin?.clinic_id, original_follow_up_date: visitDate, follow_up_date: visitDate, status: resolveFollowUpStatus({ status: 'pending', follow_up_date: visitDate }), follow_up_type: req.body.type || req.body.follow_up_type });
+    appointment_id: walkin ? undefined : req.body.appointment_id || undefined, clinic_id: walkin?.clinic_id || previousOnline?.clinic_id, original_follow_up_date: visitDate, follow_up_date: visitDate, status: resolveFollowUpStatus({ status: 'pending', follow_up_date: visitDate }), follow_up_type: req.body.type || req.body.follow_up_type });
   emitResourceUpdated('followups', [doctor_id, row.patient_id]);
   if (row.patient_id) await createNotificationSafely({ recipientId: row.patient_id, type: 'appointment', title: 'Follow-up scheduled', message: 'Your doctor scheduled a follow-up.', data: { followUpId: String(row._id) }, actionUrl: '/user-dashboard' });
   res.status(201).json({ success: true, message: 'Follow-up created successfully', id: String(row._id), data: jsonRecord(row) });
@@ -151,10 +152,25 @@ export const linkFollowUpAppointment = handle(async (req, res) => {
     if (String(row.appointment_id || '') === String(visit._id) || String(row.walkin_id || '') === String(visit._id)) throw fail(400, 'Previous appointment cannot be the follow-up visit');
     if (!['pending', 'upcoming', 'due_today', 'missed'].includes(row.status) || (row.status !== 'missed' && (row.follow_up_appointment_id || row.follow_up_walkin_id))) throw fail(409, 'Follow-up is already linked or closed');
     const field = walkin ? 'follow_up_walkin_id' : 'follow_up_appointment_id';
-    if (await FollowUp.exists({ [field]: visit._id })) throw fail(409, 'Appointment is already linked to another follow-up');
-    const changed = await FollowUp.findOneAndUpdate({ _id: row._id, status: row.status, follow_up_appointment_id: row.follow_up_appointment_id || null, follow_up_walkin_id: row.follow_up_walkin_id || null }, { $set: { follow_up_appointment_id: walkin ? null : visit._id, follow_up_walkin_id: walkin ? visit._id : null, clinic_id: clinicId, status: 'booked' }, $push: { status_history: { status: 'booked', at: new Date(), previous_appointment_id: row.follow_up_appointment_id || null, previous_walkin_id: row.follow_up_walkin_id || null } } }, { returnDocument: 'after' });
-    if (!changed) throw fail(409, 'Follow-up changed; refresh and try again');
-    const updated = await reconcileFollowUp(changed.toObject());
+    const table = walkin ? 'walkin_appointments' : 'appointments';
+    const changed = await mongoose.connection.db.mutateCollections([table, 'follow_ups'], async tables => {
+      const freshVisit = tables[table].find(item => String(item._id) === String(visit._id));
+      const fresh = tables.follow_ups.find(item => String(item._id) === String(row._id));
+      const state = String((walkin ? freshVisit?.appointment_status : freshVisit?.status) || '').toLowerCase().replace(/-/g, '_');
+      if (!freshVisit || ['cancelled', 'canceled', 'rejected', 'completed', 'awaiting_payment', 'no_show'].includes(state) ||
+        String(freshVisit.clinic_id || '') !== String(visit.clinic_id || '') ||
+        String((walkin ? freshVisit.doctor_id : freshVisit.counselor) || '') !== String(row.doctor_id) ||
+        String((walkin ? freshVisit.patient_id : freshVisit.patient) || '') !== String(patientId || '')) throw fail(409, 'Appointment changed; refresh and try again');
+      if (!fresh || ['doctor_id', 'patient_id', 'appointment_id', 'walkin_id', 'clinic_id', 'status', 'follow_up_appointment_id', 'follow_up_walkin_id'].some(key => String(fresh[key] || '') !== String(row[key] || ''))) throw fail(409, 'Follow-up changed; refresh and try again');
+      if (tables.follow_ups.some(item => String(item._id) !== String(row._id) && String(item[field] || '') === String(visit._id))) throw fail(409, 'Appointment is already linked to another follow-up');
+      if (!Array.isArray(fresh.status_history)) fresh.status_history = [];
+      fresh.status_history.push({ status: 'booked', at: new Date(), previous_appointment_id: fresh.follow_up_appointment_id || null, previous_walkin_id: fresh.follow_up_walkin_id || null });
+      fresh.follow_up_appointment_id = walkin ? null : visit._id; fresh.follow_up_walkin_id = walkin ? visit._id : null;
+      fresh.clinic_id = clinicId; fresh.status = 'booked'; fresh.updatedAt = new Date();
+      freshVisit.follow_up_id = fresh._id; freshVisit.is_follow_up = true; freshVisit.updatedAt = new Date();
+      return fresh;
+    });
+    const updated = await reconcileFollowUp(changed);
     emitResourceUpdated('followups', [row.doctor_id, row.patient_id]);
     if (row.patient_id) await createNotificationSafely({ recipientId: row.patient_id, type: 'appointment', title: 'Follow-up booked', message: 'Your follow-up appointment is booked.', data: { followUpId: String(row._id), status: updated.status }, actionUrl: '/user-dashboard' });
     res.json({ success: true, data: jsonRecord(updated) });

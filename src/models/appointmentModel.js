@@ -35,6 +35,8 @@ const appointmentSchema = new mongoose.Schema(
       type: String,
     },
     follow_up_synced: { type: Boolean, default: false },
+    follow_up_id: { type: mongoose.Schema.Types.ObjectId, ref: 'FollowUp' },
+    is_follow_up: { type: Boolean, default: false },
 
     doctorRating: {
       type: new mongoose.Schema({

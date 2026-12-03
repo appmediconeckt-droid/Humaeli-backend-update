@@ -317,6 +317,7 @@ export default async function connectDB() {
         if (process.env.MYSQL_STARTUP_DEBUG === 'true') console.log(`MySQL startup: collection ${model.modelName}`);
         await model.createCollection();
       }, concurrency);
+      await modelStorage.connection.db.ensureColumns('follow_ups');
       console.log('MySQL tables ready; checking legacy chat/message IDs.');
       const repair = await runDatabaseMigration(config, 'legacy-chat-message-identifiers-v1', async () => {
         await repairLegacyChatIds();

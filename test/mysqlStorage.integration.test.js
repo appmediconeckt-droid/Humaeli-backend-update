@@ -4,6 +4,15 @@ import mysql from 'mysql2/promise';
 import mongoose from '../src/persistence/mongoose.js';
 import { mysqlConfig } from '../src/persistence/mysqlDriver.js';
 import { loadModels } from '../src/persistence/models.js';
+import Appointment from '../src/models/appointmentModel.js';
+import { FollowUp, WalkinAppointment } from '../src/models/clinicModels.js';
+import { createLinkedOnlineAppointment, saveCompletedVisit, reclaimLinkedPaymentDraft } from '../src/services/followUpAtomicService.js';
+import { reconcileFollowUp } from '../src/services/followUpLifecycle.js';
+import User from '../src/models/userModel.js';
+import { slotRepository } from '../src/services/appointmentSlotService.js';
+import { matchReceptionistFollowUps, bookReceptionistWalkin } from '../src/controllers/receptionistBookingController.js';
+import { updateDoctorAppointment } from '../src/controllers/appointmentController.js';
+import { linkFollowUpAppointment } from '../src/controllers/followupController.js';
 
 // Opt-in: never connect to or clear the user's application database in npm test.
 const suite = process.env.MYSQL_TEST_DATABASE ? describe : describe.skip;
@@ -33,6 +42,133 @@ suite('MySQL storage integration', function () {
     for (const model of Object.values(mongoose.models)) { await model.createCollection(); await model.createIndexes(); }
   });
   beforeEach(async () => { await Account.deleteMany({}); await Entry.deleteMany({}); });
+  it('commits and rolls back updates across SQL tables together', async () => {
+    const account = await Account.create({ email: 'atomic@example.test', balance: 1 });
+    const accountTable = Account.collection.name;
+    const entryTable = Entry.collection.name;
+    await assert.rejects(mongoose.connection.db.mutateCollections([accountTable, entryTable], async tables => {
+      tables[accountTable].find(item => String(item._id) === String(account._id)).balance = 2;
+      tables[entryTable].push({ _id: new mongoose.Types.ObjectId(), owner: account._id, amount: 2 });
+      throw new Error('simulate failure');
+    }), /simulate failure/);
+    assert.equal((await Account.findById(account._id)).balance, 1);
+    assert.equal(await Entry.countDocuments(), 0);
+    await mongoose.connection.db.mutateCollections([accountTable, entryTable], async tables => {
+      tables[accountTable].find(item => String(item._id) === String(account._id)).balance = 3;
+      tables[entryTable].push({ _id: new mongoose.Types.ObjectId(), owner: account._id, amount: 3 });
+    });
+    assert.equal((await Account.findById(account._id)).balance, 3);
+    assert.equal(await Entry.countDocuments(), 1);
+  });
+  it('books and completes a linked online follow-up atomically', async () => {
+    const patient = new mongoose.Types.ObjectId(), doctor = new mongoose.Types.ObjectId(), clinic = new mongoose.Types.ObjectId();
+    const follow = await FollowUp.create({ patient_id: patient, doctor_id: doctor, clinic_id: clinic, follow_up_date: new Date(), status: 'due_today' });
+    const values = { patient, counselor: doctor, clinic_id: clinic, date: new Date(Date.now() + 86400000), status: 'pending', queue_status: 'booked' };
+    await assert.rejects(createLinkedOnlineAppointment({ ...values, clinic_id: new mongoose.Types.ObjectId() }, follow.id), /does not match/);
+    const visit = await createLinkedOnlineAppointment(values, follow.id);
+    let updated = await FollowUp.findById(follow.id).lean();
+    assert.equal(updated.status, 'booked'); assert.equal(String(updated.follow_up_appointment_id), visit.id);
+    await assert.rejects(createLinkedOnlineAppointment(values, follow.id), /changed/);
+    const appointment = await Appointment.findById(visit.id);
+    const original = appointment.toObject({ depopulate: true });
+    appointment.status = 'completed'; appointment.queue_status = 'completed'; appointment.consultation_ended_at = new Date();
+    await saveCompletedVisit(appointment, original, 'online');
+    updated = await FollowUp.findById(follow.id).lean();
+    assert.equal(updated.status, 'completed'); assert(updated.completed_at);
+    assert.equal((await Appointment.findById(visit.id)).status, 'completed');
+  });
+  it('releases a follow-up when an unpaid draft is cancelled', async () => {
+    const patient = new mongoose.Types.ObjectId(), doctor = new mongoose.Types.ObjectId(), clinic = new mongoose.Types.ObjectId();
+    const follow = await FollowUp.create({ patient_id: patient, doctor_id: doctor, clinic_id: clinic, follow_up_date: new Date(Date.now() + 86400000), status: 'upcoming' });
+    const visit = await createLinkedOnlineAppointment({ patient, counselor: doctor, clinic_id: clinic, date: new Date(Date.now() + 86400000), status: 'awaiting_payment', queue_status: 'awaiting_payment' }, follow.id);
+    await Appointment.updateOne({ _id: visit.id }, { $set: { queue_status: 'canceled' } });
+    await reconcileFollowUp(await FollowUp.findById(follow.id).lean());
+    const updated = await FollowUp.findById(follow.id).lean();
+    assert.equal(updated.status, 'upcoming'); assert.equal(updated.follow_up_appointment_id, null);
+    const draft = await Appointment.findById(visit.id, null, { includePaymentDrafts: true });
+    await reclaimLinkedPaymentDraft(draft);
+    const reclaimed = await FollowUp.findById(follow.id).lean();
+    assert.equal(reclaimed.status, 'booked'); assert.equal(String(reclaimed.follow_up_appointment_id), visit.id);
+  });
+  it('completes a linked walk-in follow-up and visit together', async () => {
+    const doctor = new mongoose.Types.ObjectId(), clinic = new mongoose.Types.ObjectId();
+    const visit = await WalkinAppointment.create({ doctor_id: doctor, clinic_id: clinic, patient_name: 'Test patient', phone_number: '9876543210', symptoms: 'Review', appointment_date: '2099-01-01', appointment_time: '10:00:00', token_number: 1 });
+    const follow = await FollowUp.create({ doctor_id: doctor, clinic_id: clinic, follow_up_date: new Date(), follow_up_walkin_id: visit.id, status: 'booked' });
+    const appointment = await WalkinAppointment.findById(visit.id);
+    const original = appointment.toObject({ depopulate: true });
+    appointment.appointment_status = 'completed'; appointment.queue_status = 'completed';
+    await saveCompletedVisit(appointment, original, 'walkin');
+    assert.equal((await FollowUp.findById(follow.id)).status, 'completed');
+    assert.equal((await WalkinAppointment.findById(visit.id)).appointment_status, 'completed');
+  });
+  it('reconciles follow-up arrival, consultation start and missed dates from MySQL', async () => {
+    const doctor = new mongoose.Types.ObjectId(), clinic = new mongoose.Types.ObjectId();
+    const visit = await WalkinAppointment.create({ doctor_id: doctor, clinic_id: clinic, patient_name: 'Test Patient', phone_number: '9876543210', symptoms: 'Review', appointment_date: '2099-01-02', appointment_time: '10:00:00', token_number: 1, queue_status: 'booked' });
+    const follow = await FollowUp.create({ doctor_id: doctor, clinic_id: clinic, follow_up_walkin_id: visit.id, follow_up_date: new Date('2099-01-02T00:00:00+05:30'), status: 'booked' });
+    await WalkinAppointment.updateOne({ _id: visit.id }, { $set: { queue_status: 'waiting', checked_in_at: new Date() } });
+    await reconcileFollowUp(await FollowUp.findById(follow.id).lean(), '2099-01-02');
+    assert.equal((await FollowUp.findById(follow.id)).status, 'arrived');
+    await WalkinAppointment.updateOne({ _id: visit.id }, { $set: { queue_status: 'in_progress' } });
+    await reconcileFollowUp(await FollowUp.findById(follow.id).lean(), '2099-01-02');
+    assert.equal((await FollowUp.findById(follow.id)).status, 'in_progress');
+    const missed = await FollowUp.create({ doctor_id: doctor, clinic_id: clinic, follow_up_date: new Date('2099-01-01T00:00:00+05:30'), status: 'upcoming' });
+    await reconcileFollowUp(await FollowUp.findById(missed.id).lean(), '2099-01-02');
+    assert.equal((await FollowUp.findById(missed.id)).status, 'missed');
+  });
+  it('allows only one concurrent booking for the same follow-up', async () => {
+    const patient = new mongoose.Types.ObjectId(), doctor = new mongoose.Types.ObjectId(), clinic = new mongoose.Types.ObjectId();
+    const follow = await FollowUp.create({ patient_id: patient, doctor_id: doctor, clinic_id: clinic, follow_up_date: new Date(), status: 'upcoming' });
+    const values = { patient, counselor: doctor, clinic_id: clinic, date: new Date(Date.now() + 86400000), status: 'pending', queue_status: 'booked' };
+    const results = await Promise.allSettled([createLinkedOnlineAppointment(values, follow.id), createLinkedOnlineAppointment(values, follow.id)]);
+    assert.equal(results.filter(result => result.status === 'fulfilled').length, 1);
+    assert.equal(results.filter(result => result.status === 'rejected').length, 1);
+  });
+  it('doctor completion closes the linked follow-up and schedules the next one', async () => {
+    const patient = new mongoose.Types.ObjectId(), doctor = new mongoose.Types.ObjectId(), clinic = new mongoose.Types.ObjectId();
+    const previous = await FollowUp.create({ patient_id: patient, doctor_id: doctor, clinic_id: clinic, follow_up_date: new Date(), status: 'due_today' });
+    const visit = await createLinkedOnlineAppointment({ patient, counselor: doctor, clinic_id: clinic, date: new Date(Date.now() + 86400000), status: 'pending', queue_status: 'booked' }, previous.id);
+    const res = { code: 200, status(code) { this.code = code; return this; }, json(data) { this.body = data; return this; } };
+    await updateDoctorAppointment({ params: { id: visit.id }, user: { _id: doctor }, body: { status: 'completed', follow_up_required: true, follow_up_date: '2099-01-10' } }, res);
+    assert.equal(res.code, 200, JSON.stringify(res.body));
+    assert.equal((await FollowUp.findById(previous.id)).status, 'completed');
+    const next = await FollowUp.findOne({ appointment_id: visit.id }).lean();
+    assert(next); assert.equal(next.status, 'upcoming'); assert.equal(String(next.patient_id), String(patient)); assert.equal(String(next.clinic_id), String(clinic));
+  });
+  it('matches and books an accountless receptionist walk-in follow-up', async () => {
+    const doctor = new mongoose.Types.ObjectId(), clinic = new mongoose.Types.ObjectId(), suffix = String(new mongoose.Types.ObjectId());
+    const receptionist = await User.create({ fullName: 'Receptionist', email: `${suffix}@example.test`, phoneNumber: `9${Date.now().toString().slice(-9)}`, password: 'testing123', role: 'receptionist', assignedDoctor: doctor, clinic_id: clinic });
+    const prior = await WalkinAppointment.create({ doctor_id: doctor, clinic_id: clinic, patient_name: 'Walkin Patient', phone_number: '9876543210', symptoms: 'Review', appointment_date: '2099-01-01', appointment_time: '09:00:00', token_number: 1 });
+    const follow = await FollowUp.create({ doctor_id: doctor, clinic_id: clinic, walkin_id: prior.id, patient_name: 'Walkin Patient', follow_up_date: new Date(), status: 'due_today' });
+    const response = () => ({ code: 200, set() { return this; }, status(code) { this.code = code; return this; }, json(data) { this.body = data; return this; } });
+    const match = response();
+    await matchReceptionistFollowUps({ userId: receptionist.id, query: { name: 'Walkin Patient', phone: '9876543210' } }, match);
+    assert.equal(match.code, 200); assert(match.body.some(row => row.id === follow.id));
+    const old = { ...slotRepository };
+    try {
+      slotRepository.ranges = async () => [{ availability_date: '2099-01-02', start_time: '10:00', end_time: '11:00', slot_duration: 15, clinic_id: clinic }];
+      slotRepository.unavailable = async () => null; slotRepository.online = async () => []; slotRepository.walkins = async () => [];
+      const result = response();
+      await bookReceptionistWalkin({ userId: receptionist.id, body: { name: 'Walkin Patient', phone: '9876543210', symptoms: 'Review', date: '2099-01-02', time: '10:00', followUpId: follow.id } }, result);
+      assert.equal(result.code, 201, JSON.stringify(result.body));
+      const linked = await FollowUp.findById(follow.id).lean();
+      assert.equal(linked.status, 'booked'); assert.equal(String(linked.follow_up_walkin_id), result.body.data.id);
+      assert.equal((await WalkinAppointment.findById(result.body.data.id)).is_follow_up, true);
+    } finally { Object.assign(slotRepository, old); }
+  });
+  it('links an existing appointment and prevents a second follow-up taking it', async () => {
+    const suffix = String(new mongoose.Types.ObjectId()), patient = new mongoose.Types.ObjectId(), clinic = new mongoose.Types.ObjectId();
+    const doctor = await User.create({ fullName: 'Doctor', email: `${suffix}@example.test`, phoneNumber: `8${Date.now().toString().slice(-9)}`, password: 'testing123', role: 'doctor', qualification: 'MD', experience: 5, location: 'Test clinic' });
+    const visit = await Appointment.create({ patient, counselor: doctor.id, clinic_id: clinic, date: new Date(Date.now() + 86400000), status: 'pending', queue_status: 'booked' });
+    const first = await FollowUp.create({ patient_id: patient, doctor_id: doctor.id, clinic_id: clinic, follow_up_date: new Date(), status: 'due_today' });
+    const second = await FollowUp.create({ patient_id: patient, doctor_id: doctor.id, clinic_id: clinic, follow_up_date: new Date(), status: 'due_today' });
+    const response = () => ({ code: 200, status(code) { this.code = code; return this; }, json(data) { this.body = data; return this; } });
+    const req = follow => ({ userId: doctor.id, params: { id: follow.id }, body: { source: 'online', appointment_id: visit.id } });
+    const a = response(); await linkFollowUpAppointment(req(first), a);
+    assert.equal(a.code, 200, JSON.stringify(a.body));
+    assert.equal(String((await Appointment.findById(visit.id)).follow_up_id), first.id);
+    const b = response(); await linkFollowUpAppointment(req(second), b);
+    assert.equal(b.code, 409); assert.equal((await FollowUp.findById(second.id)).status, 'due_today');
+  });
   after(async () => { await mongoose.disconnect(); await pool?.end(); });
   it('preserves schema defaults, validation, IDs, dates, projections and populated references', async () => {
     await assert.rejects(Account.create({}), /required/);

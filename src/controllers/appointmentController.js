@@ -374,6 +374,7 @@ import { timeMinutes, withAppointmentSlot } from '../services/appointmentSlotSer
 import { handle, doctorScope, actorId, fail, jsonRecord, pick, todayIST, dateOnly } from '../utils/clinicAccess.js';
 import { checkAndAutoCancelLateAppointments } from '../services/lateAppointmentService.js';
 import { syncAppointmentFollowUp } from '../services/appointmentFollowUpService.js';
+import { createLinkedOnlineAppointment, saveCompletedVisit } from '../services/followUpAtomicService.js';
 import { finishAppointmentCancellation } from '../services/appointmentCancellationService.js';
 import { enrichAppointmentGroups } from '../services/appointmentDelayService.js';
 import { attachAppointmentDoctorRatings } from '../services/doctorRatingService.js';
@@ -582,7 +583,8 @@ export const book = async (req, res) => {
     if (isDoctor && methodKey !== 'wallet' && Array.isArray(counselor.acceptedPaymentMethods) && !counselor.acceptedPaymentMethods.includes(methodKey) && !legacyCard) {
       return res.status(400).json({ message: 'Select a payment method accepted by this doctor' });
     }
-    const createAppointmentRecord = async (slot = {}) => Appointment.create({
+    const createAppointmentRecord = async (slot = {}) => {
+      const values = {
       payment_method: methodKey,
       payment_status: 'pending',
       status: requiresPayment ? 'awaiting_payment' : 'pending',
@@ -603,7 +605,13 @@ export const book = async (req, res) => {
       consultation_mode: req.body.consultation_mode,
       queue_status: requiresPayment ? 'awaiting_payment' : 'booked',
       priority: "normal",
-    });
+      };
+      if (req.body.follow_up_id) {
+        if (!isDoctor) throw fail(400, 'Follow-ups require a doctor appointment');
+        return createLinkedOnlineAppointment(values, req.body.follow_up_id);
+      }
+      return Appointment.create(values);
+    };
     const appointment = isDoctor
       ? await withAppointmentSlot({
           doctorId: counselorId,
@@ -1125,6 +1133,7 @@ export const updateDoctorAppointment = async (req, res) => {
   try {
     const appointment = await Appointment.findById(req.params.id);
     if (!appointment) return res.status(404).json({ message: "Appointment not found" });
+    const original = appointment.toObject?.({ depopulate: true });
     if (String(appointment.counselor) !== String(req.user._id)) {
       return res.status(403).json({ message: "Unauthorized" });
     }
@@ -1194,7 +1203,8 @@ export const updateDoctorAppointment = async (req, res) => {
       appointment.notes = JSON.stringify({ __doctorConsultation: 1, originalNotes: existing.notes || "", details });
     }
     appointment.$where = { ...(appointment.$where || {}), cancellation_reason: { $nin: ['PATIENT_LATE', 'NO_SHOW_24_HOURS'] } };
-    await appointment.save();
+    if (appointment.status === 'completed') await saveCompletedVisit(appointment, original, 'online');
+    else await appointment.save();
     await emitTimingQueueUpdated(appointment);
     if (becameEmergency && !['canceled', 'rejected', 'completed'].includes(appointment.status)) {
       await notifyEmergencyDoctor(appointment, req.user._id);
@@ -1209,7 +1219,8 @@ export const updateDoctorAppointment = async (req, res) => {
     }
     return res.json({ success: true, appointment: result, data: result });
   } catch (error) {
-    return res.status(error.status || 500).json({ message: error.status ? error.message : "Failed to update appointment" });
+    const status = error.statusCode || error.status || 500;
+    return res.status(status).json({ message: status < 500 ? error.message : "Failed to update appointment" });
   }
 };
 

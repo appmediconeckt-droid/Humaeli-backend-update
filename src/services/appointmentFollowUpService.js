@@ -1,6 +1,9 @@
 import Appointment from '../models/appointmentModel.js';
 import { FollowUp, WalkinAppointment } from '../models/clinicModels.js';
 import { dateOnly } from '../utils/clinicAccess.js';
+import { resolveFollowUpStatus } from './followUpLifecycle.js';
+import { createNotificationSafely } from './notificationService.js';
+import { emitResourceUpdated } from './portalRealtimeService.js';
 
 export function appointmentFollowUp(record) {
   const row = record.toObject ? record.toObject() : record;
@@ -28,9 +31,12 @@ export async function syncAppointmentFollowUp(record, source = 'online', insertO
     notes: data.additional_notes || data.advice || '',
   };
   for (const key of Object.keys(values)) if (values[key] === undefined) delete values[key];
-  await FollowUp.findOneAndUpdate(ref, insertOnly ? { $setOnInsert: { ...ref, ...values, original_follow_up_date: values.follow_up_date } } : { $set: values, $setOnInsert: { original_follow_up_date: values.follow_up_date } },
-    { upsert: true, returnDocument: 'after', runValidators: true });
+  const initial = { original_follow_up_date: values.follow_up_date, status: resolveFollowUpStatus({ status: 'pending', follow_up_date: values.follow_up_date }) };
+  const result = await FollowUp.findOneAndUpdate(ref, insertOnly ? { $setOnInsert: { ...ref, ...values, ...initial } } : { $set: values, $setOnInsert: initial },
+    { upsert: true, returnDocument: 'after', runValidators: true, includeResultMetadata: true });
   await (walkin ? WalkinAppointment : Appointment).updateOne({ _id: data._id || data.id }, { $set: { follow_up_synced: true } });
+  if (result?.value) emitResourceUpdated('followups', [data.doctor_id || data.counselor, data.patient_id || data.patient]);
+  if (result?.value && result.lastErrorObject?.updatedExisting === false && values.patient_id) await createNotificationSafely({ recipientId: values.patient_id, type: 'appointment', title: 'Follow-up scheduled', message: 'Your doctor scheduled a follow-up.', data: { followUpId: String(result.value._id) }, actionUrl: '/user-dashboard' });
 }
 
 export async function recoverAppointmentFollowUps(doctorId) {

@@ -6,7 +6,11 @@ import { receptionistDashboard, saveAppointmentVitals, updatePatientAvailability
 import { staffPatientHistory } from '../controllers/staffPatientHistoryController.js';
 import { staffRoles } from '../utils/clinicAccess.js';
 import { handleStaffPhotoUpload } from '../middleware/multerConfig.js';
+import { matchReceptionistFollowUps, bookReceptionistWalkin, receptionistWalkinSlots } from '../controllers/receptionistBookingController.js';
 const router = Router();
+router.get('/followups/match', protect, allowRoles('receptionist'), matchReceptionistFollowUps);
+router.get('/walkin-slots', protect, allowRoles('receptionist'), receptionistWalkinSlots);
+router.post('/walkin-appointments', protect, allowRoles('receptionist'), bookReceptionistWalkin);
 router.get('/appointments', protect, allowRoles(...staffRoles, 'doctor', 'admin'), staffAppointments);
 router.get('/patient-history', protect, allowRoles(...staffRoles, 'doctor', 'admin'), staffPatientHistory);
 router.get('/receptionist/dashboard', protect, allowRoles('receptionist'), receptionistDashboard);

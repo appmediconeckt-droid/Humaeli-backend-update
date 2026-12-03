@@ -589,6 +589,39 @@ class MySQLMongooseCollection extends MongooseCollection {
 }
 
 class SQLDatabase {
+  // Mutate several mapped tables under one InnoDB transaction. Acquire the same
+  // collection locks used by ordinary model writes, in a stable order.
+  async mutateCollections(names, action) {
+    const tables = [...new Set(names)].sort();
+    for (const name of tables) await this.ensureColumns(name);
+    const client = await this.pool.getConnection();
+    try {
+      await client.beginTransaction();
+      for (const name of tables) await client.execute('SELECT collection_name FROM `_humaeli_locks` WHERE collection_name = ? FOR UPDATE', [name]);
+      const docs = {}, indexes = {}, before = {};
+      for (const name of tables) {
+        const collection = this.collection(name);
+        // Some legacy SQL models write directly, without the collection mutex.
+        // Lock the physical rows as well so they cannot race this transaction.
+        await client.query(`SELECT id FROM ${quote(name)} FOR UPDATE`);
+        indexes[name] = await collection.indexes(client);
+        docs[name] = await collection.read(client, indexes[name]);
+        before[name] = new Map(docs[name].map(doc => [String(doc._id), encode(doc)]));
+      }
+      const result = await action(docs);
+      for (const name of tables) {
+        checkUnique(docs[name], indexes[name]);
+        for (const doc of docs[name]) {
+          if (before[name].get(String(doc._id)) !== encode(doc)) await writeRow(client, name, this.columns.get(name), doc);
+          before[name].delete(String(doc._id));
+        }
+        if (before[name].size) throw new Error('Atomic table mutations do not support deleting rows');
+      }
+      await client.commit();
+      return result;
+    } catch (error) { await client.rollback(); throw error; }
+    finally { client.release(); }
+  }
   constructor(pool, name, models) { this.pool = pool; this.databaseName = name; this.models = models; this.tables = new Map(); this.collections = new Map(); this.columns = new Map(); }
   async initialize() {
     await this.pool.query('CREATE TABLE IF NOT EXISTS `_humaeli_locks` (collection_name VARCHAR(64) COLLATE utf8mb4_bin PRIMARY KEY) ENGINE=InnoDB');

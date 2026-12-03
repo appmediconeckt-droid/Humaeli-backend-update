@@ -49,7 +49,7 @@ describe('Follow-up lifecycle', () => {
     const update = sinon.stub(FollowUp, 'findOneAndUpdate').resolves({ status: 'completed' });
     try {
       await reconcileFollowUp({ ...row, _id: 'followup', status: 'booked', follow_up_walkin_id: 'visit' });
-      expect(update.firstCall.args[0]).to.deep.equal({ _id: 'followup', status: 'booked' });
+      expect(update.firstCall.args[0]).to.include({ _id: 'followup', status: 'booked', follow_up_walkin_id: 'visit' });
       expect(update.firstCall.args[1].$set.status).to.equal('completed');
       expect(update.firstCall.args[1].$set.completed_at).to.be.instanceOf(Date);
     } finally { find.restore(); update.restore(); }
