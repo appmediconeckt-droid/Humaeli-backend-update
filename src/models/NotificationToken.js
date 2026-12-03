@@ -9,6 +9,13 @@ const notificationTokenSchema =
         index: true,
       },
 
+      sessionId: {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: 'Session',
+        default: null,
+        index: true,
+      },
+
       token: {
         type: String,
         required: true,

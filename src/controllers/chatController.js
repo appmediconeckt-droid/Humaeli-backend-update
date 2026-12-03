@@ -191,8 +191,6 @@ export const chatWithAI = async (req, res) => {
       incomingSessionId: req.body.sessionId,
       historyTurns: history.length,
       isFirstTurn: history.length === 0,
-      lastTurn: history.slice(-2),
-      newMessage: message,
     });
 
     const clientLang = req.body.language; // e.g. "hi-IN", "ta-IN", "en-IN"
@@ -862,7 +860,7 @@ Your goal: Be a supportive friend who helps them feel heard, understood, and gui
       },
     });
   } catch (error) {
-    console.error("AI Chat Error:", error);
+    console.error("AI Chat Error:", error?.message || "Unknown error");
     res.status(500).json({
       success: false,
       message: "An error occurred while processing your request with the AI.",
@@ -875,7 +873,7 @@ Your goal: Be a supportive friend who helps them feel heard, understood, and gui
 const sendCrisisAlert = async (counselor, userMessage, userId) => {
   // Implementation for sending alerts (email, SMS, push notification)
   // This can be expanded based on your notification system
-  console.log(`🚨 CRISIS ALERT: User ${userId} needs immediate help. Message: ${userMessage.substring(0, 100)}...`);
+  console.log(`Crisis alert triggered for user ${userId}; message content omitted from logs.`);
 };
 
 // Return the authenticated user's latest AI chat session in the shape the web

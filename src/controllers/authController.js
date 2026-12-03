@@ -12,6 +12,8 @@ import RegistrationOTP from "../models/registrationOtpModel.js";
 import bcrypt from "bcryptjs";
 import { formatCertifications } from "../utils/certificationFormatter.js";
 import Session from "../models/sessionModel.js";
+import NotificationToken from "../models/NotificationToken.js";
+import { cancelPendingCallsForUser } from "./videoCallController.js";
 import { generateAccessToken, generateRefreshToken } from "../utils/token.js";
 import { clearAuthCookies, setAuthCookies } from "../utils/authCookies.js";
 // import { saveLocalFile, deleteLocalFile } from "../utils/uploadHelper.js";
@@ -38,6 +40,28 @@ import Appointment from '../models/appointmentModel.js';
 import Clinic from '../models/clinicModel.js';
 
 const googleClient = new OAuth2Client(process.env.GOOGLE_CLIENT_ID);
+
+const revokeUserSessions = async (userId, sessionIds = null) => {
+  const ids = sessionIds ? [...sessionIds].map(String) : null;
+  // Disconnect first so no in-flight socket event can outlive logout.
+  global.socketHandler?.disconnectUserSessions?.(userId, ids);
+  if (!mongoose.Types.ObjectId.isValid(userId)) return;
+  const tokenFilter = ids?.length
+    ? { userId, sessionId: { $in: ids } }
+    : { userId, active: true };
+  // Legacy clients store one unscoped token on User; clear it so it cannot
+  // keep delivering to a device after its session has been revoked.
+  const cleanup = await Promise.allSettled([
+    NotificationToken.updateMany(tokenFilter, {
+      $set: { active: false, lastUpdatedAt: new Date() },
+    }),
+    User.updateOne({ _id: userId }, { $unset: { fcmToken: '' } }),
+    cancelPendingCallsForUser(userId),
+  ]);
+  cleanup.filter((result) => result.status === 'rejected').forEach((result) => {
+    console.error('Session revocation cleanup failed:', result.reason?.message || result.reason);
+  });
+};
 
 // Twilio client is not used in this controller; removed to reduce bundle size.
 
@@ -2468,8 +2492,7 @@ const WEB_SESSION_STALE_MS = Math.max(
 
 const expireStaleLoginSessions = async (userId) => {
   const staleBefore = new Date(Date.now() - WEB_SESSION_STALE_MS);
-  return Session.updateMany(
-    {
+  const staleFilter = {
       userId,
       isActive: true,
       $or: [
@@ -2479,9 +2502,14 @@ const expireStaleLoginSessions = async (userId) => {
           updatedAt: { $lt: staleBefore },
         },
       ],
-    },
+    };
+  const staleSessions = await Session.find(staleFilter).select('_id').lean();
+  const result = await Session.updateMany(
+    staleFilter,
     { $set: { isActive: false, logoutAt: new Date() } },
   );
+  if (staleSessions.length) await revokeUserSessions(userId, staleSessions.map((session) => session._id));
+  return result;
 };
 
 export const loginUser = async (req, res) => {
@@ -2804,6 +2832,7 @@ export const googleAuth = async (req, res) => {
       { userId: user._id, isActive: true },
       { $set: { isActive: false, logoutAt: new Date() } },
     );
+    await revokeUserSessions(user._id);
 
     // 5. Create new session + tokens
     const sessionId = new mongoose.Types.ObjectId();
@@ -3210,6 +3239,7 @@ export const verifyLoginOTP = async (req, res) => {
       { userId: user._id, isActive: true },
       { $set: { isActive: false, logoutAt: new Date() } },
     );
+    await revokeUserSessions(user._id);
 
     // OTP is valid → create a **new** session for this device
     const sessionId = new mongoose.Types.ObjectId();
@@ -3373,7 +3403,8 @@ export const logout = async (req, res) => {
       }
     }
 
-    // Invalidate session(s)
+    // Invalidate the current device session and immediately disconnect its
+    // sockets and deactivate its registered push token(s).
     if (userId) {
       if (refreshToken) {
         // Invalidate the specific session with this refresh token
@@ -3404,6 +3435,7 @@ export const logout = async (req, res) => {
           `✅ All ${result.modifiedCount} sessions invalidated for user: ${userId}`,
         );
       }
+      await revokeUserSessions(userId, sessionId ? [sessionId] : null);
     } else {
       console.log("⚠️ No userId found, skipping session invalidation");
     }
@@ -3453,6 +3485,7 @@ export const logoutAllDevices = async (req, res) => {
       { userId, isActive: true },
       { isActive: false, logoutAt: new Date() },
     );
+    await revokeUserSessions(userId);
     await markUserOfflineIfNoActiveSessions(userId);
 
     clearAuthCookies(res);
@@ -3938,6 +3971,7 @@ export const resetPassword = async (req, res) => {
       { userId: user._id, isActive: true },
       { isActive: false, logoutAt: new Date() },
     );
+    await revokeUserSessions(user._id);
 
     res
       .status(200)
@@ -4062,6 +4096,7 @@ export const changePassword = async (req, res) => {
 
     // Invalidate all other active sessions for security
     await Session.updateMany({ userId: freshUser._id, isActive: true }, { isActive: false, logoutAt: new Date() });
+    await revokeUserSessions(freshUser._id);
 
     return res.status(200).json({ success: true, message: "Password changed successfully. Please log in again." });
   } catch (error) {
@@ -4126,6 +4161,7 @@ export const setPasswordByOtp = async (req, res) => {
 
     // Invalidate any active sessions for safety
     await Session.updateMany({ userId: user._id, isActive: true }, { isActive: false, logoutAt: new Date() });
+    await revokeUserSessions(user._id);
     if (otpDoc) {
       await OTP.deleteMany({ userId: user._id });
     }

@@ -11,7 +11,7 @@ router.get("/stream/token", authenticateToken, getStreamToken);
 
 // Call Request Management
 router.post("/calls/initiate", authenticateToken, videoCallController.initiateCall);
-router.get("/calls/pending/:userId", videoCallController.getPendingRequests);
+router.get("/calls/pending/:userId", authenticateToken, videoCallController.getPendingRequests);
 router.put("/calls/:callId/accept", authenticateToken, videoCallController.acceptCall);
 router.put("/calls/:callId/reject", authenticateToken, videoCallController.rejectCall);
 router.post("/calls/:callId/resend", authenticateToken, videoCallController.resendCallRequest);
@@ -31,7 +31,6 @@ router.put("/users/status", videoCallController.updateUserStatus);
 router.get("/users/status/:userId", videoCallController.getUserStatus);
 
 // Utility endpoints
-router.get("/calls/pending/all", videoCallController.getAllPendingCalls);
-router.get("/calls/all", videoCallController.getAllCalls);
+// The debug-only all-calls endpoints are deliberately not exposed to app users.
 
 export default router;

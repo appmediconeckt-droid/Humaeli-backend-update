@@ -11,6 +11,7 @@ import User from '../src/models/userModel.js';
 import Call from '../src/models/Call.js';
 import Notification from '../src/models/Notification.js';
 import NotificationToken from '../src/models/NotificationToken.js';
+import Session from '../src/models/sessionModel.js';
 import { initiateDoctorCall } from '../../chatbot-frontend/src/Component/DoctorDashboard/doctorCallRequest.js';
 
 describe('Doctor and patient signalling over real sockets', () => {
@@ -33,13 +34,15 @@ describe('Doctor and patient signalling over real sockets', () => {
       sinon.stub(Call, 'findOneAndUpdate').resolves({});
       sinon.stub(Notification, 'create').rejects(new Error('Push disabled in signalling test'));
       sinon.stub(NotificationToken, 'find').returns({ select() { return this; }, lean: async () => [] });
+      sinon.stub(Session, 'exists').resolves({ _id: 'active-session' });
+      sinon.stub(Session, 'find').returns({ select() { return this; }, lean: async () => [{ _id: 'active-session' }] });
       sinon.stub(console, 'error');
       const app = express(); app.use(express.json());
       app.post('/initiate', (req, res) => { req.user = { _id: sender, role: senderType }; return videoCallController.initiateCall(req, res); });
-      app.get('/pending/:userId', videoCallController.getPendingRequests);
+      app.get('/pending/:userId', (req, res) => { req.user = { _id: sender === doctor ? receiver : sender, role: sender === doctor ? receiverType : senderType }; return videoCallController.getPendingRequests(req, res); });
       app.post('/accept/:callId', (req, res) => { req.user = { _id: receiver, role: receiverType }; return videoCallController.acceptCall(req, res); });
       server = createServer(app); io = new Server(server);
-      io.use((socket, next) => { socket.userId = socket.handshake.auth.id; socket.userRole = socket.userId === doctor ? 'doctor' : 'user'; next(); });
+      io.use((socket, next) => { socket.userId = socket.handshake.auth.id; socket.userRole = socket.userId === doctor ? 'doctor' : 'user'; socket.sessionId = 'active-session'; next(); });
       const handler = new SocketHandler(io);
       sinon.stub(handler, 'joinExistingChats').resolves();
       sinon.stub(handler, 'markUserOffline').resolves();

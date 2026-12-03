@@ -7,6 +7,7 @@ import Chat from '../src/models/Chat.js';
 import Message from '../src/models/Message.js';
 import Notification from '../src/models/Notification.js';
 import NotificationToken from '../src/models/NotificationToken.js';
+import Session from '../src/models/sessionModel.js';
 import Transaction from '../src/models/transactionModel.js';
 import CounselorEarning from '../src/models/CounselorEarning.js';
 import { setUserChatBlock } from '../src/controllers/messageController.js';
@@ -36,6 +37,8 @@ describe('Doctor appointment call delivery', () => {
     sinon.stub(Message, 'create').resolves({});
     sinon.stub(Notification, 'create').callsFake(async data => ({ _id: 'notification', toObject: () => data }));
     sinon.stub(NotificationToken, 'find').returns({ select() { return this; }, lean: async () => [] });
+    sinon.stub(Session, 'exists').resolves({ _id: 'active-session' });
+    sinon.stub(Session, 'find').returns({ select() { return this; }, lean: async () => [{ _id: 'active-session' }] });
     sinon.stub(User, 'findById').returns({ select() { return this; }, lean: async () => ({}) });
   });
   afterEach(() => { sinon.restore(); global.io = oldIo; global.socketHandler = oldHandler; });
@@ -152,8 +155,10 @@ describe('Doctor appointment call delivery', () => {
     const incoming = events.find(event => event.room === `user_${patient}` && event.event === 'incoming_call_request');
     expect(incoming.payload.callType).to.equal('video');
     expect(incoming.payload.callId).to.equal(res.body.callId);
+    expect(incoming.payload.recipientId).to.equal(patient);
+    expect(incoming.payload.receiverId).to.equal(patient);
     const pending = response();
-    await videoCallController.getPendingRequests({ params: { userId: patient }, query: { userType: 'user' } }, pending);
+    await videoCallController.getPendingRequests({ user: { _id: patient, role: 'user' }, params: { userId: patient } }, pending);
     expect(pending.body.pendingRequests.some(call => call.callId === res.body.callId)).to.equal(true);
   });
   it('keeps a doctor request pending while the patient reconnects and allows acceptance', async () => {
@@ -165,13 +170,31 @@ describe('Doctor appointment call delivery', () => {
     expect(res.body.receiverOffline).to.equal(true);
     expect(res.body.status).to.equal('pending');
     const pending = response();
-    await videoCallController.getPendingRequests({ params: { userId: patient }, query: { userType: 'user' } }, pending);
+    await videoCallController.getPendingRequests({ user: { _id: patient, role: 'user' }, params: { userId: patient } }, pending);
     expect(pending.body.pendingRequests.some(call => call.callId === res.body.callId)).to.equal(true);
     global.socketHandler = { isUserOnline: () => true };
     const accepted = response();
     await videoCallController.acceptCall({ user: { _id: patient, role: 'user' }, params: { callId: res.body.callId }, body: { acceptorType: 'user' } }, accepted);
     expect(accepted.body.success).to.equal(true);
     expect(accepted.body.status).to.equal('active');
+  });
+  it('does not create or emit a call for a recipient with no active login session', async () => {
+    Session.exists.resolves(null);
+    const res = response();
+    await videoCallController.initiateCall({ user: { _id: doctor, role: 'doctor' }, body: { receiverId: patient, receiverType: 'user', callType: 'video' } }, res);
+    expect(res.code).to.equal(409);
+    expect(res.body.code).to.equal('RECIPIENT_SESSION_INACTIVE');
+    expect(Call.create.called).to.equal(false);
+    expect(events).to.deep.equal([]);
+    expect(Notification.create.called).to.equal(false);
+  });
+  it('refuses to expose another user’s pending call requests', async () => {
+    const responseForWrongUser = response();
+    await videoCallController.getPendingRequests({
+      user: { _id: doctor, role: 'doctor' },
+      params: { userId: patient },
+    }, responseForWrongUser);
+    expect(responseForWrongUser.code).to.equal(403);
   });
   it('still requires the initiating doctor to have a live connection', async () => {
     global.socketHandler = { isUserOnline: () => false };

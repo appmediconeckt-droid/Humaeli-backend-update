@@ -150,6 +150,7 @@ export const linkFollowUpAppointment = handle(async (req, res) => {
     if (!clinicId && row.appointment_id) clinicId = (await Appointment.findById(row.appointment_id).lean())?.clinic_id;
     if (!clinicId || !visit.clinic_id || String(clinicId) !== String(visit.clinic_id)) throw fail(403, 'Clinic does not match follow-up');
     if (String(row.appointment_id || '') === String(visit._id) || String(row.walkin_id || '') === String(visit._id)) throw fail(400, 'Previous appointment cannot be the follow-up visit');
+    if (user.role === 'user' && row.status === 'missed') throw fail(409, 'Missed follow-ups must be rescheduled by your clinic');
     if (!['pending', 'upcoming', 'due_today', 'missed'].includes(row.status) || (row.status !== 'missed' && (row.follow_up_appointment_id || row.follow_up_walkin_id))) throw fail(409, 'Follow-up is already linked or closed');
     const field = walkin ? 'follow_up_walkin_id' : 'follow_up_appointment_id';
     const table = walkin ? 'walkin_appointments' : 'appointments';

@@ -2,6 +2,7 @@ import Call from '../models/Call.js';
 import Chat from '../models/Chat.js';
 import User from '../models/userModel.js';
 import Message from '../models/Message.js';
+import Session from '../models/sessionModel.js';
 
 const pickUserLocationForCall = (user) => {
   const current = user?.locationData?.current;
@@ -43,8 +44,9 @@ export const initiateCall = async (req, res) => {
     }
     
     // Check authorization
-    const isAuthorized = (req.user.role === 'user' && chat.userId._id.toString() === req.user._id.toString()) ||
-                        (req.user.role === 'counsellor' && chat.counselorId._id.toString() === req.user._id.toString());
+    const callerRole = String(req.user.role || '').toLowerCase();
+    const isAuthorized = (callerRole === 'user' && chat.userId._id.toString() === req.user._id.toString()) ||
+                        (['counsellor', 'counselor'].includes(callerRole) && chat.counselorId._id.toString() === req.user._id.toString());
     
     if (!isAuthorized) {
       return res.status(403).json({ error: 'Unauthorized' });
@@ -54,18 +56,21 @@ export const initiateCall = async (req, res) => {
       return res.status(403).json({ code: 'CHAT_BLOCKED', error: 'Calls are unavailable because this conversation is blocked.' });
     }
 
-    const expectedReceiver = req.user.role === 'user' ? chat.counselorId : chat.userId;
+    const expectedReceiver = callerRole === 'user' ? chat.counselorId : chat.userId;
     if (String(expectedReceiver._id) !== String(receiverId)) {
       return res.status(403).json({ error: 'Receiver is not a participant in this conversation' });
     }
     
     // Get caller and receiver info
-    const isCallerUser = req.user.role === 'user';
+    const isCallerUser = callerRole === 'user';
     const caller = isCallerUser ? chat.userId : chat.counselorId;
     const receiver = await User.findById(receiverId).select('fullName profilePhoto location locationData.current');
     
     if (!receiver) {
       return res.status(404).json({ error: 'Receiver not found' });
+    }
+    if (!await Session.exists({ userId: receiverId, isActive: true })) {
+      return res.status(409).json({ error: 'Recipient is logged out and cannot receive calls', code: 'RECIPIENT_SESSION_INACTIVE' });
     }
     
     // Check if there's an active call already

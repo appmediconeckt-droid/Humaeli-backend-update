@@ -2,6 +2,7 @@ import Chat from "../models/Chat.js";
 import Message from "../models/Message.js";
 import User from "../models/userModel.js";
 import Call from "../models/Call.js";
+import Session from "../models/sessionModel.js";
 import mongoose from "../persistence/mongoose.js";
 import { createNotificationSafely } from "../services/notificationService.js";
 import { markUserOnlineAndNotify } from "../services/onlinePresenceService.js";
@@ -108,6 +109,20 @@ class SocketHandler {
     return (this.onlineUsers.get(String(userId))?.size || 0) > 0;
   }
 
+  disconnectUserSessions(userId, sessionIds = null) {
+    const targetUser = String(userId || '');
+    const targets = sessionIds ? new Set([...sessionIds].map(String)) : null;
+    if (!targetUser || !this.io?.sockets?.sockets) return 0;
+    let disconnected = 0;
+    for (const socket of this.io.sockets.sockets.values()) {
+      if (String(socket.userId) !== targetUser) continue;
+      if (targets && !targets.has(String(socket.sessionId))) continue;
+      socket.disconnect(true);
+      disconnected += 1;
+    }
+    return disconnected;
+  }
+
   async markUserOnline(socket) {
     const userId = socket.userId?.toString();
     if (!userId) return;
@@ -204,6 +219,22 @@ class SocketHandler {
 
   initialize() {
     this.io.on("connection", async (socket) => {
+      // Re-check the persisted session before processing every inbound event.
+      // This closes the window where a JWT-authenticated socket survives logout.
+      if (typeof socket.use === 'function') socket.use(async (_packet, next) => {
+        try {
+          const active = await Session.exists({
+            _id: socket.sessionId,
+            userId: socket.userId,
+            isActive: true,
+          });
+          if (active) return next();
+          socket.disconnect(true);
+          return next(new Error('AUTH_SESSION_INACTIVE'));
+        } catch (error) {
+          return next(error);
+        }
+      });
       // A caller must be in its delivery room and present before initiating
       // the HTTP call request. Transport connection alone is not sufficient.
       socket.on('call:ready', async (ack) => {
@@ -265,20 +296,13 @@ class SocketHandler {
           const callRoom = `call_${callId}`;
           const call = await Call.findOne({ callId: callId });
 
-          // DB-backed calls require authorization checks.
-          // For in-memory video calls (managed by videoCallController),
-          // Call.findOne can be empty and we still allow room join.
-          if (call) {
-            const isAuthorized =
-              call.callerId.toString() === socket.userId ||
-              call.receiverId.toString() === socket.userId;
-
-            if (!isAuthorized) {
-              socket.emit("error", {
-                message: "Unauthorized to join this call",
-              });
-              return;
-            }
+          // All call types (including appointment video calls) are persisted.
+          // A missing record must never turn into an unrestricted room join.
+          if (!call || !call.isActive || !['active', 'connected', 'on-hold'].includes(call.status) || ![
+            call.callerId?.toString(), call.receiverId?.toString(),
+          ].includes(String(socket.userId))) {
+            socket.emit("error", { message: "Unauthorized to join this call" });
+            return;
           }
 
           socket.join(callRoom);

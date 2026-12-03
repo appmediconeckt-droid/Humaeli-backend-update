@@ -353,6 +353,7 @@ export const registerFCMToken = async (
         },
         {
           userId,
+            sessionId: req.sessionId || req.user?.sessionId || null,
           token,
           platform:
             platform || 'android',

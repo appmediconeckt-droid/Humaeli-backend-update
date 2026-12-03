@@ -2,6 +2,7 @@ import mongoose from "../persistence/mongoose.js";
 import { v4 as uuidv4 } from "uuid";
 import User from "../models/userModel.js";
 import Call from "../models/Call.js";
+import Session from "../models/sessionModel.js";
 import Chat from "../models/Chat.js";
 import { chargeCallByDuration } from "../services/paidSessionService.js";
 import { createNotificationSafely } from "../services/notificationService.js";
@@ -12,6 +13,24 @@ const activeCalls = new Map();
 const userCallHistory = new Map(); // userId -> array of calls
 const userStatus = new Map(); // Track online/busy status of users
 const CALL_REQUEST_TIMEOUT_SECONDS = 30;
+
+export const cancelPendingCallsForUser = async (userId) => {
+  const id = String(userId || '');
+  if (!id) return;
+  const cancelledAt = new Date();
+  for (const [callId, call] of activeCalls.entries()) {
+    if (call.status !== 'pending' ||
+        (String(call.initiator?.id) !== id && String(call.receiver?.id) !== id)) continue;
+    call.status = 'cancelled';
+    call.isActive = false;
+    call.cancelledAt = cancelledAt;
+    activeCalls.delete(callId);
+  }
+  await Call.updateMany(
+    { $or: [{ callerId: userId }, { receiverId: userId }], status: 'pending', isActive: true },
+    { $set: { status: 'cancelled', isActive: false, cancelledAt } },
+  );
+};
 
 const normalizeParticipantType = (type) => {
   const normalized = String(type || "")
@@ -54,6 +73,9 @@ const isParticipantLiveOnline = async (userId) => {
   const user = await User.findById(userId).select("isOnline").lean();
   return Boolean(user?.isOnline);
 };
+
+const hasActiveLoginSession = async (userId) =>
+  Boolean(userId && await Session.exists({ userId, isActive: true }));
 
 const buildNotificationOnlyCallData = ({
   callId,
@@ -155,6 +177,8 @@ const createNotificationOnlyCallRequest = async ({
     notificationOnly: "true",
     callId,
     roomId,
+    recipientId: String(receiverId),
+    receiverId: String(receiverId),
     callType: normalizedCallType,
     status: "notification_only",
     reason: offlineReason,
@@ -403,6 +427,14 @@ export const videoCallController = {
         });
       }
 
+      if (!await hasActiveLoginSession(receiverId)) {
+        return res.status(409).json({
+          success: false,
+          code: 'RECIPIENT_SESSION_INACTIVE',
+          error: 'The intended recipient is logged out and cannot receive calls.',
+        });
+      }
+
       if (await isConversationBlocked(initiatorId, initiatorType, receiverId, receiverTypeNormalized)) {
         return res.status(403).json({ success: false, code: "CHAT_BLOCKED", error: "Calls are unavailable because this conversation is blocked." });
       }
@@ -539,6 +571,17 @@ export const videoCallController = {
             initiatorType,
           );
 
+          if (!await hasActiveLoginSession(receiverId)) {
+            existingCall.status = 'cancelled';
+            existingCall.isActive = false;
+            activeCalls.delete(existingCall.callId);
+            await Call.findOneAndUpdate(
+              { callId: existingCall.callId },
+              { $set: { status: 'cancelled', isActive: false, cancelledAt: new Date() } },
+            );
+            return res.status(409).json({ success: false, code: 'RECIPIENT_SESSION_INACTIVE', error: 'The intended recipient is logged out and cannot receive calls.' });
+          }
+
           // Emit real-time notification with appropriate display name
           if (global.io) {
             videoCallController.emitToParticipant(
@@ -549,6 +592,8 @@ export const videoCallController = {
               {
                 callId: existingCall.callId,
                 roomId: existingCall.roomId,
+                recipientId: String(receiverId),
+                receiverId: String(receiverId),
                 from: initiatorDisplayNameForReceiver,
                 fromId: initiatorId,
                 fromType: initiatorType,
@@ -577,6 +622,8 @@ export const videoCallController = {
               callerImage: initiatorDetails.profilePhoto || "",
               callerId: String(initiatorId),
               callerRole: initiatorType,
+              recipientId: String(receiverId),
+              receiverId: String(receiverId),
               status: "pending",
               expiresAt,
             },
@@ -716,6 +763,15 @@ export const videoCallController = {
         initiatorType,
       );
 
+      if (!await hasActiveLoginSession(receiverId)) {
+        activeCalls.delete(callId);
+        await Call.findOneAndUpdate(
+          { callId },
+          { $set: { status: 'cancelled', isActive: false, cancelledAt: new Date() } },
+        );
+        return res.status(409).json({ success: false, code: 'RECIPIENT_SESSION_INACTIVE', error: 'The intended recipient is logged out and cannot receive calls.' });
+      }
+
       // Emit real-time notification to receiver with appropriate display name
       if (global.io) {
         videoCallController.emitToParticipant(
@@ -726,6 +782,8 @@ export const videoCallController = {
           {
             callId,
             roomId,
+            recipientId: String(receiverId),
+            receiverId: String(receiverId),
             from: initiatorDisplayNameForReceiver,
             fromId: initiatorId,
             fromType: initiatorType,
@@ -754,6 +812,8 @@ export const videoCallController = {
           callerImage: initiatorDetails.profilePhoto || "",
           callerId: String(initiatorId),
           callerRole: initiatorType,
+          recipientId: String(receiverId),
+          receiverId: String(receiverId),
           status: "pending",
           expiresAt,
         },
@@ -815,8 +875,12 @@ export const videoCallController = {
   // 2. Get pending call requests
   getPendingRequests: async (req, res) => {
     try {
-      const { userId } = req.params;
-      const { userType } = req.query;
+      const userId = String(req.user?._id || req.user?.userId || '');
+      const userType = normalizeParticipantType(req.user?.role);
+      if (!userId) return res.status(401).json({ success: false, error: 'Authentication required' });
+      if (req.params.userId && String(req.params.userId) !== userId) {
+        return res.status(403).json({ success: false, error: 'You can only read your own pending calls.' });
+      }
 
       const pendingRequests = [];
 
@@ -847,6 +911,8 @@ export const videoCallController = {
           pendingRequests.push({
             callId: call.callId,
             roomId: call.roomId,
+            recipientId: userId,
+            receiverId: userId,
             from: {
               id: call.initiator.id,
               displayName: callerDisplayName,
@@ -1143,7 +1209,7 @@ export const videoCallController = {
     try {
       const { callId } = req.params;
       const rejectingUserId = String(
-        req.body?.userId || req.body?.rejectorId || req.body?.acceptorId || "",
+        req.user?._id || req.user?.userId || "",
       ).trim();
       const { reason = "declined" } = req.body;
 
@@ -1295,7 +1361,8 @@ export const videoCallController = {
   joinCall: async (req, res) => {
     try {
       const { callId } = req.params;
-      const { userId, userType } = req.body;
+      const userId = String(req.user?._id || req.user?.userId || '');
+      const userType = normalizeParticipantType(req.user?.role);
 
       if (!mongoose.Types.ObjectId.isValid(userId)) {
         return res.status(400).json({

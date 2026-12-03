@@ -128,6 +128,7 @@ export const authenticateSocket = async (socket, next) => {
         }
         socket.userId = user._id.toString();
         socket.userRole = user.role;
+        socket.sessionId = String(activeSession._id);
         return next();
       })
       .catch((error) => {

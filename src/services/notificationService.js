@@ -2,6 +2,7 @@ import { emitResourceUpdated } from "./portalRealtimeService.js";
 import Notification from "../models/Notification.js";
 import User from "../models/userModel.js";
 import NotificationToken from "../models/NotificationToken.js";
+import Session from "../models/sessionModel.js";
 import CounselorOnlineSubscription from "../models/CounselorOnlineSubscription.js";
 import { sendPushNotification } from "./pushNotificationService.js";
 
@@ -104,6 +105,13 @@ export const createNotificationSafely = async ({
   try {
     if (!recipientId || !title || !message) return null;
 
+    const isCallNotification = type === 'call';
+    const activeSessions = isCallNotification
+      ? await Session.find({ userId: recipientId, isActive: true }).select('_id').lean()
+      : null;
+    // Never persist/send a call notification for a logged-out account.
+    if (isCallNotification && !activeSessions.length) return null;
+
     const isCounselorOnline = (pushType || data?.type) === 'COUNSELOR_ONLINE';
     const isStillSubscribed = async () => !isCounselorOnline || Boolean(
       data?.counselorId && await CounselorOnlineSubscription.exists({
@@ -140,26 +148,36 @@ export const createNotificationSafely = async ({
         registeredTokens = await NotificationToken.find({
           userId: recipientId,
           active: true,
-        }).select('token').lean();
+          ...(isCallNotification
+            ? { sessionId: { $in: activeSessions.map((session) => session._id) } }
+            : {}),
+        }).select('token sessionId').lean();
       } catch (error) {
         console.warn('FCM token lookup failed; using user token:', error.message);
       }
-      const tokens = new Set(registeredTokens.map((entry) => entry.token).filter(Boolean));
-      if (tokens.size === 0) {
+      const tokens = new Map(registeredTokens
+        .filter((entry) => entry.token)
+        .map((entry) => [entry.token, entry.sessionId ? String(entry.sessionId) : null]));
+      if (tokens.size === 0 && !isCallNotification) {
         const recipient = await User.findById(recipientId).select('fcmToken').lean();
         if (recipient?.fcmToken) {
           const owner = await NotificationToken.findOne({ token: recipient.fcmToken })
             .select('userId active').lean();
           if (!owner || (owner.active && String(owner.userId) === String(recipientId))) {
-            tokens.add(recipient.fcmToken);
+            tokens.set(recipient.fcmToken, null);
           }
         }
       }
 
       // One expired device must not stop delivery to the user's other devices.
-      await Promise.all([...tokens].map(async (token) => {
+      await Promise.all([...tokens.entries()].map(async ([token, tokenSessionId]) => {
         try {
           if (!await isStillSubscribed()) return;
+          if (isCallNotification && (!tokenSessionId || !await Session.exists({
+            _id: tokenSessionId,
+            userId: recipientId,
+            isActive: true,
+          }))) return;
           await sendPushNotification({
             token,
             title,

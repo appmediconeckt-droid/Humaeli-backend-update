@@ -24,8 +24,8 @@ export async function createLinkedOnlineAppointment(values, followUpId) {
   await mongoose.connection.db.mutateCollections(['appointments', 'follow_ups'], async tables => {
     const row = tables.follow_ups.find(item => id(item._id) === id(follow._id));
     if (!row || ['doctor_id', 'patient_id', 'appointment_id', 'walkin_id', 'clinic_id'].some(key => id(row[key]) !== id(follow[key])) ||
-      !['pending', 'upcoming', 'due_today', 'missed'].includes(row.status) ||
-      (row.status !== 'missed' && (row.follow_up_appointment_id || row.follow_up_walkin_id))) throw fail(409, 'Follow-up changed; refresh and choose it again');
+      !['pending', 'upcoming', 'due_today'].includes(row.status) ||
+      row.follow_up_appointment_id || row.follow_up_walkin_id) throw fail(409, 'Follow-up changed or was missed; contact your clinic to reschedule');
     if (!Array.isArray(row.status_history)) row.status_history = [];
     row.status_history.push({ status: 'booked', at: now, previous_appointment_id: row.follow_up_appointment_id || null, previous_walkin_id: row.follow_up_walkin_id || null });
     row.follow_up_appointment_id = visit._id; row.follow_up_walkin_id = null;
