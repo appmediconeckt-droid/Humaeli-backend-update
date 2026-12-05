@@ -238,8 +238,22 @@ const availabilityController = {
   }),
   deleteDateRange: handle(async (req, res) => {
     const doctor_id = await scope(req);
-    const row = await Availability.findOneAndDelete({ _id: req.params.id, doctor_id });
-    if (!row) throw fail(404, 'Availability not found');
+    const id = String(req.params.id || '').trim();
+    const requestedClinic = req.query?.clinic_id || req.body?.clinic_id;
+    const filter = { _id: id, doctor_id };
+    if (requestedClinic) {
+      const clinic_id = clinicId(String(requestedClinic));
+      if (!await Clinic.exists({ _id: clinic_id, doctor_id })) throw fail(404, 'Clinic not found for this doctor');
+      filter.clinic_id = clinic_id;
+    }
+
+    // New ranges are stored in Mongo Availability; older imported ranges can
+    // still be in the legacy SQL date_ranges table. Delete from either store,
+    // always scoped to the authenticated doctor and selected clinic.
+    let row = null;
+    if (mongoose.isObjectIdOrHexString(id)) row = await Availability.findOneAndDelete(filter);
+    if (!row) row = await LegacyDateRange.findOneAndDelete(filter);
+    if (!row) throw fail(404, 'Availability not found for this clinic');
     emitAvailabilityUpdated(doctor_id);
     res.json({ success: true });
   }),

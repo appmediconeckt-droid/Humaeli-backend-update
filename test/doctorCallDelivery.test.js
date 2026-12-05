@@ -94,6 +94,9 @@ describe('Doctor appointment call delivery', () => {
         await videoCallController.endCall({ user: { _id: endedByPatient ? patient : doctor }, params: { callId }, body: {} }, ended);
         expect(ended.code).to.equal(200);
         expect(ended.body.callSummary).to.include({ duration: 120, billedAmount: 0, billingError: null });
+        for (const participantId of [patient, doctor]) {
+          expect(events.some(event => event.room === `user_${participantId}` && event.event === 'call_ended' && event.payload.callId === callId)).to.equal(true);
+        }
         expect(transactionLookup.called).to.equal(false);
         expect(debit.called).to.equal(false);
         expect(earning.called).to.equal(false);
