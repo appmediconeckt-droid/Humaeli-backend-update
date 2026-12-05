@@ -73,7 +73,36 @@ async function payload(req) {
   const start_time = time(b.start_time), end_time = time(b.end_time);
   const slot_duration = Number(b.slot_duration ?? 15);
   if (start_time >= end_time || !Number.isInteger(slot_duration) || slot_duration < 1 || slot_duration > 1440) throw fail(400, 'Invalid time range or slot duration');
-  return { doctor_id, clinic_id: clinic._id, availability_date: date, weekday, start_time, end_time, slot_duration, is_unavailable: bool(b.is_unavailable) };
+  const proposed = { doctor_id, clinic_id: clinic._id, availability_date: date, weekday, start_time, end_time, slot_duration, is_unavailable: bool(b.is_unavailable) };
+  if (!proposed.is_unavailable) {
+    const [mongoRanges, legacyRanges] = await Promise.all([
+      Availability.find({ doctor_id, is_unavailable: false }).lean(),
+      LegacyDateRange.find({ doctor_id, is_unavailable: false }),
+    ]);
+    const start = Number(start_time.slice(0, 2)) * 60 + Number(start_time.slice(3, 5));
+    const end = Number(end_time.slice(0, 2)) * 60 + Number(end_time.slice(3, 5));
+    const editedId = String(req.params?.id || '');
+    const overlaps = [...mongoRanges, ...legacyRanges].some(existing => {
+      if (editedId && String(existing._id || existing.id) === editedId) return false;
+      const existingClinicId = String(existing.clinic_id?._id || existing.clinic_id?.id || existing.clinic_id || '');
+      if (existingClinicId === String(clinic._id)) return false;
+      const existingStart = String(existing.start_time || '').slice(0, 5);
+      const existingEnd = String(existing.end_time || '').slice(0, 5);
+      if (!/^\d{2}:\d{2}$/.test(existingStart) || !/^\d{2}:\d{2}$/.test(existingEnd)) return false;
+      const existingStartMinutes = Number(existingStart.slice(0, 2)) * 60 + Number(existingStart.slice(3, 5));
+      const existingEndMinutes = Number(existingEnd.slice(0, 2)) * 60 + Number(existingEnd.slice(3, 5));
+      const existingDate = existing.availability_date || existing.date || null;
+      const existingWeekday = Number(existing.weekday);
+      const appliesOnTarget = date
+        ? (existingDate ? dateOnly(existingDate) === date : existingWeekday === weekday)
+        : (existingDate
+          ? new Date(`${dateOnly(existingDate)}T00:00:00Z`).getUTCDay() === weekday
+          : existingWeekday === weekday);
+      return appliesOnTarget && start < existingEndMinutes && existingStartMinutes < end;
+    });
+    if (overlaps) throw fail(409, 'This doctor already has an overlapping slot at another clinic. Choose a different time.');
+  }
+  return proposed;
 }
 const read = availableOnly => handle(async (req, res) => {
   const clinic_id = req.query.clinic_id !== undefined ? clinicId(req.query.clinic_id) : undefined;
@@ -240,12 +269,12 @@ const availabilityController = {
     const doctor_id = await scope(req);
     const id = String(req.params.id || '').trim();
     const requestedClinic = req.query?.clinic_id || req.body?.clinic_id;
-    const filter = { _id: id, doctor_id };
+    let clinic_id;
     if (requestedClinic) {
-      const clinic_id = clinicId(String(requestedClinic));
+      clinic_id = clinicId(String(requestedClinic));
       if (!await Clinic.exists({ _id: clinic_id, doctor_id })) throw fail(404, 'Clinic not found for this doctor');
-      filter.clinic_id = clinic_id;
     }
+    const filter = { _id: id, doctor_id, ...(clinic_id ? { clinic_id } : {}) };
 
     // New ranges are stored in Mongo Availability; older imported ranges can
     // still be in the legacy SQL date_ranges table. Delete from either store,
@@ -253,6 +282,36 @@ const availabilityController = {
     let row = null;
     if (mongoose.isObjectIdOrHexString(id)) row = await Availability.findOneAndDelete(filter);
     if (!row) row = await LegacyDateRange.findOneAndDelete(filter);
+
+    // Some previously expanded legacy ranges expose a generated row ID in
+    // the calendar that differs from the persisted parent ID. Resolve those
+    // by the full selected-clinic schedule tuple before returning not found.
+    if (!row && clinic_id && req.body?.start_time && req.body?.end_time) {
+      const [mongoRows, legacyRows] = await Promise.all([
+        Availability.find({ doctor_id, clinic_id }).lean(),
+        LegacyDateRange.find({ doctor_id, clinic_id }),
+      ]);
+      const targetDate = req.body.date ? dateOnly(req.body.date) : null;
+      const targetWeekday = req.body.weekday === undefined ? null : Number(req.body.weekday);
+      const sameSchedule = candidate => {
+        const candidateClinic = String(candidate.clinic_id?._id || candidate.clinic_id?.id || candidate.clinic_id || '');
+        const candidateDateValue = candidate.availability_date || candidate.date;
+        const candidateDate = candidateDateValue ? String(candidateDateValue).slice(0, 10) : null;
+        const candidateWeekday = candidate.weekday === null || candidate.weekday === undefined ? null : Number(candidate.weekday);
+        return candidateClinic === clinic_id &&
+          String(candidate.start_time || '').slice(0, 5) === String(req.body.start_time).slice(0, 5) &&
+          String(candidate.end_time || '').slice(0, 5) === String(req.body.end_time).slice(0, 5) &&
+          (targetDate ? candidateDate === targetDate : candidateDate === null && candidateWeekday === targetWeekday);
+      };
+      const candidate = [...mongoRows, ...legacyRows].find(sameSchedule);
+      if (candidate) {
+        const candidateId = String(candidate._id || candidate.id || '');
+        if (mongoose.isObjectIdOrHexString(candidateId)) {
+          row = await Availability.findOneAndDelete({ _id: candidateId, doctor_id, clinic_id });
+        }
+        if (!row) row = await LegacyDateRange.findOneAndDelete({ _id: candidateId, doctor_id, clinic_id });
+      }
+    }
     if (!row) throw fail(404, 'Availability not found for this clinic');
     emitAvailabilityUpdated(doctor_id);
     res.json({ success: true });
