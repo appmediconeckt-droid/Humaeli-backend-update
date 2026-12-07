@@ -1,5 +1,5 @@
 import { walkinPatientId } from '../services/patientWalkinAppointments.js';
-import { WalkinAppointment, FollowUp } from '../models/clinicModels.js';
+import { WalkinAppointment, FollowUp, Clinic } from '../models/clinicModels.js';
 import User from '../models/userModel.js';
 import { normalizeDateOfBirth } from '../services/patientDateOfBirthService.js';
 import { normalizeBookingSource } from '../services/doctorAnalyticsService.js';
@@ -52,7 +52,9 @@ const enrich = async row => ({ ...normalizeAppointmentLifecycle(jsonRecord(row),
 export const getWalkinAppointments = handle(async (req, res) => {
   res.setHeader?.('Cache-Control', 'no-store');
   const doctor_id = await scope(req);
-  const rows = await WalkinAppointment.find({ doctor_id, ...(req.query.date ? { appointment_date: dateOnly(req.query.date) } : {}) })
+  const clinic_id = req.query.clinic_id;
+  if (clinic_id && !await Clinic.exists({ _id: clinic_id, doctor_id })) throw fail(404, 'Clinic not found for this doctor');
+  const rows = await WalkinAppointment.find({ doctor_id, ...(clinic_id ? { clinic_id } : {}), ...(req.query.date ? { appointment_date: dateOnly(req.query.date) } : {}) })
     .sort({ appointment_date: 1, appointment_time: 1, token_number: 1, createdAt: -1 })
     .lean();
   res.json({ success: true, data: await Promise.all(rows.map(enrich)), total: rows.length });

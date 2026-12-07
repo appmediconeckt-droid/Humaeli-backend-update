@@ -709,6 +709,11 @@ export const getAppointments = async (req, res) => {
     const ownerFilter = scopedDoctorId
       ? { counselor: scopedDoctorId }
       : { patient: userId };
+    if (isProvider && req.query.clinic_id) {
+      const clinicExists = await Clinic.exists({ _id: req.query.clinic_id, doctor_id: scopedDoctorId });
+      if (!clinicExists) return res.status(404).json({ message: 'Clinic not found for this doctor' });
+      ownerFilter.clinic_id = req.query.clinic_id;
+    }
     const requestedStatus = String(req.query.appointment_status || req.query.status || '').trim().toLowerCase();
     const statusFilter = ['canceled', 'cancelled'].includes(requestedStatus)
       ? { status: { $in: ['canceled', 'cancelled'] } }
