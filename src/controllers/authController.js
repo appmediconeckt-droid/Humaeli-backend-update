@@ -624,6 +624,21 @@ export const updateUserById = async (req, res) => {
     }
     const isPatientUser = normalizeRole(currentUser.role) === "user";
 
+    if (isPatientUser) {
+      let contact = req.body.emergencyContact ?? currentUser.emergencyContact;
+      if (typeof contact === "string") {
+        try { contact = JSON.parse(contact); } catch { contact = null; }
+      }
+      for (const field of ["name", "relation", "phone"]) {
+        if (typeof contact?.[field] !== "string" || !contact[field].trim()) {
+          return res.status(400).json({ success: false, message: `Emergency contact ${field} is required`, field: `emergencyContact.${field}` });
+        }
+      }
+      if (!/^\+?[\d\s()-]{7,20}$/.test(contact.phone.trim()) || contact.phone.replace(/\D/g, "").length < 7) {
+        return res.status(400).json({ success: false, message: "Enter a valid emergency contact phone number", field: "emergencyContact.phone" });
+      }
+    }
+
     // Prepare updates object
     const updates = {};
     // 1. Handle profile image. Patient users are avatar-only: direct photo

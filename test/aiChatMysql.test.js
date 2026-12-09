@@ -45,7 +45,8 @@ describe("AI chat MySQL persistence", () => {
       { role: "assistant", content: "Hi", chatId: "chat-123456789" },
     ]);
     expect(query.secondCall.args[1]).to.deep.equal(["patient-123456", "session-latest"]);
-    expect(query.secondCall.args[0]).to.include("ORDER BY `createdAt` ASC LIMIT 100");
+    expect(query.secondCall.args[0]).to.include("ORDER BY `createdAt` ASC");
+    expect(query.secondCall.args[0]).to.not.include("LIMIT 100");
   });
 
   it("deletes a caller-owned turn with the MySQL promise API", async () => {
@@ -58,14 +59,15 @@ describe("AI chat MySQL persistence", () => {
     expect(execute.firstCall.args[1]).to.deep.equal(["chat-123456789", "patient-123456"]);
   });
 
-  it("restores the account limit even when the latest language/thread has fewer turns", async () => {
+  it("does not restore a message limit when the latest thread has fewer turns", async () => {
     Chat.countDocuments.resolves(5);
     query.onFirstCall().resolves([[{ sessionId: "new-language" }]]);
     query.onSecondCall().resolves([[{ id: "last-turn", userMessage: "One question", aiResponse: "One answer" }]]);
     const res = response();
     await getMyChatHistory({ user: { id: "patient-123456" } }, res);
     expect(res.body.userMessageCount).to.equal(5);
-    expect(res.body.chatLimitReached).to.equal(true);
+    expect(res.body.chatLimitReached).to.equal(false);
+    expect(res.body.messageLimit).to.equal(null);
     expect(Chat.countDocuments.firstCall.args[0]).to.deep.equal({
       userId: "patient-123456", userMessage: { $nin: ["", null] },
     });

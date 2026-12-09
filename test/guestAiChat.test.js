@@ -67,17 +67,13 @@ describe('Landing guest AI conversation', () => {
     expect(res.body.message).to.equal('Your free chat has ended. Please sign up to continue.');
     expect(generate.called).to.equal(false);
   });
-  it('retains the signed-in five-message recommendation rule', async () => {
-    for (let index = 0; index < 4; index++) turns.push({ sessionId: 'signed-in', userId: 'user', userMessage: 'Earlier question', aiResponse: 'Earlier answer', createdAt: new Date() });
+  it('answers signed-in users after five earlier messages', async () => {
+    for (let index = 0; index < 5; index++) turns.push({ sessionId: 'signed-in', userId: 'user', userMessage: 'Earlier question', aiResponse: 'Earlier answer', createdAt: new Date() });
     const result = await send({ sessionId: 'signed-in', message: 'How do I focus?' }, { _id: 'user' });
-    expect(result.chatLimitReached).to.equal(true);
-    expect(result.messageLimit).to.equal(5);
-    expect(result.type).to.equal('consultant_recommendation');
-    expect(generate.calledOnce).to.equal(true);
-    expect(result.aiResponse).to.include('Answer to: How do I focus?');
-    expect(result.aiResponse).to.include('No Humaeli consultant is online and available right now');
-    expect(result.aiResponse).to.not.include('best matches');
-    expect(result.consultants).to.deep.equal([]);
+    expect(result.chatLimitReached).to.equal(false);
+    expect(result.messageLimit).to.equal(null);
+    expect(result.type).to.equal('answer');
+    expect(result.aiResponse).to.equal('Answer to: How do I focus?');
   });
 
   it('does not recommend offline consultants when professional help is requested', async () => {
@@ -129,45 +125,27 @@ describe('Landing guest AI conversation', () => {
     expect(turns).to.have.length(0);
   });
 
-  it('counts mixed-language questions together and answers the fifth before the consultant handoff', async () => {
+  it('allows more than five questions across languages and sessions', async () => {
     const opening = await send({ kind: 'opening', language: 'hi-IN' }, { _id: 'user' });
-    for (let index = 0; index < 5; index++) {
-      const result = await send({ sessionId: opening.sessionId, language: index < 3 ? 'hi-IN' : 'en-IN', message: `How can I focus better today ${index}?` }, { _id: 'user' });
+    for (let index = 0; index < 8; index++) {
+      const result = await send({ sessionId: index < 6 ? opening.sessionId : 'another-session', language: index < 3 ? 'hi-IN' : 'en-IN', message: `How can I focus better today ${index}?` }, { _id: 'user' });
       expect(result.userMessageCount).to.equal(index + 1);
-      expect(result.remainingMessages).to.equal(4 - index);
-      expect(result.aiResponse).to.include(`Answer to: How can I focus better today ${index}?`);
+      expect(result.remainingMessages).to.equal(null);
+      expect(result.chatLimitReached).to.equal(false);
+      expect(result.aiResponse).to.equal(`Answer to: How can I focus better today ${index}?`);
     }
-    const res = response();
-    await chatWithAI({ user: { _id: 'user' }, body: { sessionId: 'different-language-session', language: 'ta-IN', message: 'How do I focus?' } }, res);
-    expect(res.statusCode).to.equal(403);
-    expect(res.body.code).to.equal('AI_CHAT_LIMIT_REACHED');
-    expect(res.body.data.chatLimitReached).to.equal(true);
-    expect(generate.callCount).to.equal(5);
-    expect(turns.filter(turn => turn.userMessage)).to.have.length(5);
+    expect(generate.callCount).to.equal(8);
   });
 
-  it('an opening request cannot clear the limit metadata after a language switch', async () => {
-    for (let index = 0; index < 5; index++) turns.push({ sessionId: 'old', userId: 'user', userMessage: 'Earlier question', createdAt: new Date() });
-    const result = await send({ kind: 'opening', language: 'hi-IN' }, { _id: 'user' });
-    expect(result.chatLimitReached).to.equal(true);
-    expect(result.remainingMessages).to.equal(0);
-    expect(result.userMessageCount).to.equal(5);
-    expect(generate.called).to.equal(false);
-  });
-
-  it('rejects legacy refresh deletion and keeps the limit across languages', async () => {
+  it('keeps history and allows further messages after a legacy refresh request', async () => {
     for (let index = 0; index < 5; index++) turns.push({ sessionId: 'english', userId: 'user', userMessage: 'Earlier question', createdAt: new Date() });
     const deletion = sinon.stub(Chat, 'deleteMany');
     const refresh = response();
     await clearMyChatHistory({ user: { _id: 'user' } }, refresh);
     expect(refresh.statusCode).to.equal(409);
-    expect(refresh.body.code).to.equal('AI_CHAT_RESET_DISABLED');
     expect(deletion.called).to.equal(false);
-    const res = response();
-    await chatWithAI({ user: { _id: 'user' }, body: { language: 'hi-IN', message: 'How do I focus?' } }, res);
-    expect(res.statusCode).to.equal(403);
-    expect(res.body.code).to.equal('AI_CHAT_LIMIT_REACHED');
-    expect(turns).to.have.length(5);
-    expect(generate.called).to.equal(false);
+    const result = await send({ language: 'hi-IN', message: 'How do I focus?' }, { _id: 'user' });
+    expect(result.chatLimitReached).to.equal(false);
+    expect(result.aiResponse).to.equal('Answer to: How do I focus?');
   });
 });

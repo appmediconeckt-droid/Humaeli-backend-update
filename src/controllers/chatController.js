@@ -28,7 +28,6 @@ const MAX_HISTORY_TURNS = 10;
 const GUEST_CHAT_LIMIT_MS = 10 * 60 * 1000;
 const AI_OPENING_EVENT = "__humaelio_ai_opening__";
 const AI_OPENING_RESPONSE = "Hello, I'm Humaelio AI. How are you feeling today?";
-const AI_USER_MESSAGE_LIMIT = 5;
 
 const RECOMMENDATION_INTENT_PATTERN =
   /\b(suggest|recommend|recommendation|consultant|counsell?or|therapist|psychologist|psychiatrist|specialist|expert|doctor|book|connect)\b|(?:salah|sujhav|batao|bataiye).{0,24}(?:doctor|expert|consultant|counsell?or|app|website|platform|service)|(?:doctor|expert|consultant|counsell?or).{0,24}(?:salah|sujhav|batao|bataiye)|(?:best|good|achha|accha).{0,24}(?:app|website|platform|service|project|clinic)/i;
@@ -159,10 +158,8 @@ export const chatWithAI = async (req, res) => {
     const nextUserMessageCount = isOpeningEvent
       ? userMessageCount
       : userMessageCount + 1;
-    // Guests have a time-based preview; the signed-in message cap must not
-    // replace every later guest question with the same recommendation.
-    const messageLimit = userId ? AI_USER_MESSAGE_LIMIT : null;
-    const chatLimitReached = Boolean(userId) && nextUserMessageCount >= AI_USER_MESSAGE_LIMIT;
+    const messageLimit = null;
+    const chatLimitReached = false;
 
     // Guests get a ten-minute preview. This is server-enforced so changing
     // the browser timer cannot extend the public chat session.
@@ -237,7 +234,7 @@ export const chatWithAI = async (req, res) => {
           userMessageCount,
           messageLimit,
           remainingMessages: messageLimit == null ? null : Math.max(0, messageLimit - userMessageCount),
-          chatLimitReached: Boolean(userId) && userMessageCount >= AI_USER_MESSAGE_LIMIT,
+          chatLimitReached,
         },
       });
     }
@@ -331,13 +328,6 @@ export const chatWithAI = async (req, res) => {
 
     // Detect crisis
     const crisisDetection = detectCrisis(localizedUserMessage);
-
-    if (userId && userMessageCount >= AI_USER_MESSAGE_LIMIT &&
-        !(crisisDetection.isCrisis && crisisDetection.level !== "medium")) {
-      return res.status(403).json({ success: false, code: "AI_CHAT_LIMIT_REACHED",
-        message: "You have completed 5 AI messages. Please choose a Humaeli consultant.",
-        data: { sessionId, userMessageCount, messageLimit, remainingMessages: 0, chatLimitReached: true } });
-    }
 
     // Fetch counsellors who are ONLINE RIGHT NOW.
     // AI should only recommend counsellors who can actually take a session.
@@ -662,7 +652,6 @@ Your goal: Be a supportive friend who helps them feel heard, understood, and gui
     let aiResponse;
 
     // Recommendation requests use only database-backed consultant cards.
-    // The fifth ordinary question is answered before adding these cards.
     const recommendationSafety = evaluateSafety({
       message: localizedUserMessage,
       history,
@@ -796,29 +785,13 @@ Your goal: Be a supportive friend who helps them feel heard, understood, and gui
       );
     }
 
-    const includeLimitRecommendation = chatLimitReached && !recommendationSafety.block &&
-      !(crisisDetection.isCrisis && crisisDetection.level !== "medium");
-    if (includeLimitRecommendation) {
-      let handoff = buildRecommendationReply(recommendedConsultants, true);
-      if (detectedLanguage.code !== 'en') {
-        try {
-          const translated = await aiChatRuntime.translatePlainText({ text: handoff, from: 'en', to: detectedLanguage.code });
-          handoff = translated.translatedText || '';
-        } catch {
-          // Keep the useful answer and consultant cards if handoff translation fails.
-          handoff = '';
-        }
-      }
-      if (handoff) aiResponse = `${aiResponse} ${handoff}`;
-    }
-
     // Save to database
     const chatData = {
       sessionId,
       userMessage: localizedUserMessage,
       aiResponse: aiResponse,
-      responseType: includeLimitRecommendation ? "consultant_recommendation" : "answer",
-      consultants: includeLimitRecommendation ? recommendedConsultants : [],
+      responseType: "answer",
+      consultants: [],
       language: detectedLanguage.code,
       mood: moodAnalysis,
       crisisLevel: crisisDetection.level,
@@ -851,8 +824,8 @@ Your goal: Be a supportive friend who helps them feel heard, understood, and gui
         },
         crisisDetected: crisisDetection.isCrisis,
         crisisLevel: crisisDetection.level,
-        type: includeLimitRecommendation ? "consultant_recommendation" : "answer",
-        consultants: includeLimitRecommendation ? recommendedConsultants : [],
+        type: "answer",
+        consultants: [],
         userMessageCount: nextUserMessageCount,
         messageLimit,
         remainingMessages: messageLimit == null ? null : Math.max(0, messageLimit - nextUserMessageCount),
@@ -904,11 +877,11 @@ export const getMyChatHistory = async (req, res) => {
 
     const [chats] = latestChat.sessionId
       ? await getPool().query(
-        "SELECT `id`, `sessionId`, `userMessage`, `aiResponse`, `responseType`, `consultants`, `createdAt` FROM `aichats` WHERE `userId` = ? AND `sessionId` = ? ORDER BY `createdAt` ASC LIMIT 100",
+        "SELECT `id`, `sessionId`, `userMessage`, `aiResponse`, `responseType`, `consultants`, `createdAt` FROM `aichats` WHERE `userId` = ? AND `sessionId` = ? ORDER BY `createdAt` ASC",
         [String(userId), latestChat.sessionId],
       )
       : await getPool().query(
-        "SELECT `id`, `sessionId`, `userMessage`, `aiResponse`, `responseType`, `consultants`, `createdAt` FROM `aichats` WHERE `userId` = ? ORDER BY `createdAt` ASC LIMIT 100",
+        "SELECT `id`, `sessionId`, `userMessage`, `aiResponse`, `responseType`, `consultants`, `createdAt` FROM `aichats` WHERE `userId` = ? ORDER BY `createdAt` ASC",
         [String(userId)],
       );
 
@@ -943,8 +916,8 @@ export const getMyChatHistory = async (req, res) => {
       sessionId: latestChat.sessionId || null,
       history,
       userMessageCount,
-      messageLimit: AI_USER_MESSAGE_LIMIT,
-      chatLimitReached: userMessageCount >= AI_USER_MESSAGE_LIMIT,
+      messageLimit: null,
+      chatLimitReached: false,
     });
   } catch (err) {
     console.error("getMyChatHistory error:", err);
@@ -961,7 +934,7 @@ export const clearMyChatHistory = async (req, res) => {
   return res.status(409).json({
     success: false,
     code: "AI_CHAT_RESET_DISABLED",
-    message: "Chat refresh preserves your history and five-message limit. Please reload your saved conversation.",
+    message: "Chat refresh preserves your history. Please reload your saved conversation.",
   });
 };
 
