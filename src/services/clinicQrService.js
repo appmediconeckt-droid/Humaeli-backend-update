@@ -109,7 +109,7 @@ export function publicWalkin(context) {
   return { qrType: 'CLINIC_WALKIN', doctorClinicId: link.id, doctorId: link.doctor_id, clinicId: link.clinic_id,
     facilityId: link.facility_id, doctor: { id: link.doctor_id, name: doctor.fullName, specialization: doctor.specialization },
     clinic: { id: link.clinic_id || link.facility_id, name: clinic?.clinic_name || link.facility_name,
-      address: clinic?.location || link.address, room: link.roomId || null },
+      address: clinic?.location || link.address, room: link.roomId || null, logo: clinic?.clinic_logo || null },
     timings: timings.map(t => ({ date: t.availability_date || null, weekday: t.weekday ?? t.day,
       startTime: t.start_time || t.startTime, endTime: t.end_time || t.endTime })),
     walkinQrUrl: clinicWalkinUrl(link.id) };

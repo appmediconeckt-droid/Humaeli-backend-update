@@ -40,12 +40,13 @@ export function clinicHoursUpdate(body, required = false) {
 }
 export const createClinic = handle(async (req, res) => {
   const doctor_id = await doctorScope(req, req.body.doctor_id);
+  const doctor = await User.findById(doctor_id).select('fullName').lean();
   const clinic = await Clinic.create({ ...pick(req.body, ['clinic_name', 'phone_number', 'location']), doctor_id,
     ...await clinicFeeUpdate(req.body, doctor_id), ...clinicHoursUpdate(req.body, true),
-    clinic_photo: clinicPhotoPath(req.file) });
+    clinic_photo: clinicPhotoPath(req.files?.clinic_photo?.[0]), clinic_logo: clinicPhotoPath(req.files?.clinic_logo?.[0]) });
   const qr = await ensureClinicQr(clinic);
   emitAvailabilityUpdated(doctor_id);
-  res.status(201).json({ success: true, message: 'Clinic created successfully', clinicId: String(clinic._id), clinic: { ...clinicRecord(clinic), ...qr }, ...qr });
+  res.status(201).json({ success: true, message: 'Clinic created successfully', doctorName: doctor?.fullName || '', clinicId: String(clinic._id), clinic: { ...clinicRecord(clinic), ...qr }, ...qr });
 });
 export const getClinics = handle(async (req, res) => {
   const clinics = await Clinic.find(req.query.doctor_id ? { doctor_id: req.query.doctor_id } : {}).sort({ createdAt: -1 }).lean();
@@ -68,7 +69,9 @@ export const updateClinic = handle(async (req, res) => {
   if (!clinic) throw fail(404, 'Clinic not found');
   await doctorScope(req, clinic.doctor_id);
   Object.assign(clinic, pick(req.body, ['clinic_name', 'phone_number', 'location']), await clinicFeeUpdate(req.body, clinic.doctor_id), clinicHoursUpdate(req.body));
-  if (req.file) clinic.clinic_photo = clinicPhotoPath(req.file);
+  if (req.files?.clinic_photo?.[0]) clinic.clinic_photo = clinicPhotoPath(req.files.clinic_photo[0]);
+  if (req.files?.clinic_logo?.[0]) clinic.clinic_logo = clinicPhotoPath(req.files.clinic_logo[0]);
+  if (req.body.remove_clinic_logo === 'true') clinic.clinic_logo = null;
   await clinic.save();
   const qr = await ensureClinicQr(clinic);
   emitAvailabilityUpdated(clinic.doctor_id);

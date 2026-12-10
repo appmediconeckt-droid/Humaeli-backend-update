@@ -40,7 +40,7 @@ const upload = multer({ storage: useCloudStorage ? cloudStorage : storage, limit
     if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.mimetype)) return cb(Object.assign(new Error('Clinic photo must be an image in JPG, PNG or WebP format'), {status: 400}));
     cb(null, true);
   } });
-const uploadPhoto = (req, res, next) => upload.single('clinic_photo')(req, res, error => {
+const uploadPhoto = (req, res, next) => upload.fields([{ name: 'clinic_photo', maxCount: 1 }, { name: 'clinic_logo', maxCount: 1 }])(req, res, error => {
   if (!error) return next();
   const message = error.code === 'LIMIT_FILE_SIZE' ? 'Clinic photo must be 5 MB or smaller' : error.code === 'LIMIT_UNEXPECTED_FILE' ? 'Upload one image using clinic_photo' : error.status === 400 ? error.message : 'Clinic photo upload failed. Please try again.';
   res.status(error instanceof multer.MulterError || error.status === 400 ? 400 : 502).json({success: false, message});
