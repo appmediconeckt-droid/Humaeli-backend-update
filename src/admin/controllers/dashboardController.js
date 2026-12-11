@@ -192,7 +192,9 @@ export const getRevenueTimeSeries = async (req, res) => {
 
 export const getAuditLogs = async (req, res) => {
   try {
-    const { page = 1, limit = 20, action, entityType } = req.query;
+    const { action, entityType } = req.query;
+    const page = Math.max(1, Number.parseInt(req.query.page, 10) || 1);
+    const limit = Math.min(100, Math.max(1, Number.parseInt(req.query.limit, 10) || 20));
     const skip = (page - 1) * limit;
 
     let filter = {};
@@ -203,14 +205,14 @@ export const getAuditLogs = async (req, res) => {
       .populate("adminId", "fullName email")
       .sort({ createdAt: -1 })
       .skip(skip)
-      .limit(parseInt(limit));
+      .limit(limit);
 
     const total = await AuditLog.countDocuments(filter);
 
     res.json({
       success: true,
       data: logs,
-      pagination: { page: parseInt(page), limit: parseInt(limit), total }
+      pagination: { page, limit, total }
     });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });

@@ -38,8 +38,30 @@ import { recordDoctorAnalyticsEvent, getDoctorQuickStats } from '../services/doc
 import { staffRoles } from '../utils/clinicAccess.js';
 import Appointment from '../models/appointmentModel.js';
 import Clinic from '../models/clinicModel.js';
+import AuditLog from '../admin/models/AuditLog.js';
 
 const googleClient = new OAuth2Client(process.env.GOOGLE_CLIENT_ID);
+
+const logUserActivity = async (req, user, action, details) => {
+  try {
+    await AuditLog.create({
+      action,
+      entityType: user.role === 'counsellor' ? 'COUNSELOR' : 'USER',
+      entityId: user._id,
+      entityName: user.fullName,
+      actorEmail: user.email,
+      actorRole: user.role,
+      ipAddress: req.ip,
+      status: 'SUCCESS',
+      details,
+    });
+  } catch (error) {
+    console.error('AuditLog write failed:', error.message);
+  }
+};
+
+const logUserLogin = (req, user, method) =>
+  logUserActivity(req, user, 'LOGIN', `App login successful (${method})`);
 
 const revokeUserSessions = async (userId, sessionIds = null) => {
   const ids = sessionIds ? [...sessionIds].map(String) : null;
@@ -2620,6 +2642,8 @@ export const loginUser = async (req, res) => {
 
     setAuthCookies(res, accessToken, refreshToken);
 
+    await logUserLogin(req, user, 'password');
+
     return res.status(200).json({
       message: "Login successful",
       success: true,
@@ -2875,6 +2899,8 @@ export const googleAuth = async (req, res) => {
     await saveLoginLocationIfProvided({ req, userId: user._id });
 
     setAuthCookies(res, accessToken, refreshToken);
+
+    await logUserLogin(req, user, 'Google');
 
     return res.status(200).json({
       message: user.profileCompleted
@@ -3286,6 +3312,8 @@ export const verifyLoginOTP = async (req, res) => {
 
     setAuthCookies(res, accessToken, refreshToken);
 
+    await logUserLogin(req, user, 'OTP');
+
     // Return the tokens and user info (useful for Postman or SPA)
     return res.status(200).json({
       message: "Login successful",
@@ -3459,6 +3487,10 @@ export const logout = async (req, res) => {
 
     clearAuthCookies(res);
 
+    if (req.user?._id) {
+      await logUserActivity(req, req.user, 'LOGOUT', 'Logged out from current device');
+    }
+
     console.log("✅ Cookies cleared successfully");
 
     return res.status(200).json({
@@ -3504,6 +3536,10 @@ export const logoutAllDevices = async (req, res) => {
     await markUserOfflineIfNoActiveSessions(userId);
 
     clearAuthCookies(res);
+
+    if (req.user?._id) {
+      await logUserActivity(req, req.user, 'LOGOUT', 'Logged out from all devices');
+    }
 
     return res
       .status(200)

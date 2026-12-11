@@ -7,8 +7,9 @@ import QRCode from 'qrcode';
 import User from '../src/models/userModel.js';
 import Appointment from '../src/models/appointmentModel.js';
 import Session from '../src/models/sessionModel.js';
+import AuditLog from '../src/admin/models/AuditLog.js';
 import RegistrationOTP from '../src/models/registrationOtpModel.js';
-import { completeRegistration, loginUser, getMyProfile } from '../src/controllers/authController.js';
+import { completeRegistration, loginUser, logout, logoutAllDevices, getMyProfile } from '../src/controllers/authController.js';
 import { generateDoctorQrCode } from '../src/services/doctorQrService.js';
 
 const response = () => ({ status: sinon.stub().returnsThis(), json: sinon.spy(), cookie: sinon.spy() });
@@ -173,9 +174,11 @@ describe('Doctor registration and optional login role', () => {
     sandbox.stub(User, 'findOne').resolves(user);
     sandbox.stub(bcrypt, 'compare').resolves(true);
     sandbox.stub(Session, 'updateMany').resolves({});
+    sandbox.stub(Session, 'find').returns({ select: () => ({ lean: async () => [] }) });
     sandbox.stub(Session, 'findOne').resolves(null);
     sandbox.stub(Session, 'create').resolves({});
     sandbox.stub(User, 'findByIdAndUpdate').resolves(null);
+    sandbox.stub(AuditLog, 'create').resolves();
     return user;
   };
 
@@ -187,6 +190,9 @@ describe('Doctor registration and optional login role', () => {
     const data = res.json.firstCall.args[0];
     expect(jwt.verify(data.accessToken, process.env.ACCESS_SECRET).role).to.equal('doctor');
     expect(data.user.accountType).to.equal('doctor');
+    expect(AuditLog.create.calledOnce).to.equal(true);
+    expect(AuditLog.create.firstCall.args[0]).to.include({ action: 'LOGIN', actorEmail: 'doctor@example.test', actorRole: 'doctor', status: 'SUCCESS' });
+    expect(JSON.stringify(AuditLog.create.firstCall.args[0])).not.to.include('correct');
   });
 
   it('still rejects an explicitly mismatched role', async () => {
@@ -195,6 +201,7 @@ describe('Doctor registration and optional login role', () => {
     await loginUser({ body: { email: 'doctor@example.test', password: 'correct', role: 'user' } }, res);
     expect(res.status.firstCall.args[0]).to.equal(403);
     expect(Session.create.called).to.equal(false);
+    expect(AuditLog.create.called).to.equal(false);
   });
 
   it('accepts an explicitly matching doctor role', async () => {
@@ -220,6 +227,26 @@ describe('Doctor registration and optional login role', () => {
     await loginUser({ body: { email: 'doctor@example.test', password: 'wrong' } }, res);
     expect(res.status.firstCall.args[0]).to.equal(401);
     expect(Session.create.called).to.equal(false);
+  });
+
+  for (const [label, handler] of [['current device', logout], ['all devices', logoutAllDevices]]) {
+    it(`records a staff logout from ${label}`, async () => {
+      const user = { _id: 'test-user', fullName: 'Receptionist', email: 'staff@example.test', role: 'receptionist' };
+      sandbox.stub(Session, 'updateOne').resolves({ modifiedCount: 1 });
+      sandbox.stub(Session, 'updateMany').resolves({ modifiedCount: 1 });
+      sandbox.stub(Session, 'find').returns({ select: () => ({ lean: async () => [] }) });
+      sandbox.stub(User, 'findByIdAndUpdate').resolves(null);
+      const audit = sandbox.stub(AuditLog, 'create').resolves();
+      const res = { ...response(), clearCookie: sinon.spy() };
+      await handler({ user, userId: user._id, sessionId: 'session', ip: '127.0.0.1' }, res);
+      expect(res.status.firstCall.args[0]).to.equal(200);
+      expect(audit.firstCall.args[0]).to.include({ action: 'LOGOUT', actorEmail: user.email, actorRole: user.role, status: 'SUCCESS' });
+      expect(audit.firstCall.args[0].details).to.include(label);
+    });
+  }
+
+  it('accepts LOGOUT as an audit action', async () => {
+    await new AuditLog({ action: 'LOGOUT', entityType: 'USER', status: 'SUCCESS' }).validate();
   });
 
   it('returns saved account type and QR in the own-profile response', async () => {

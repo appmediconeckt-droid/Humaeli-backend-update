@@ -5,6 +5,7 @@ import express from "express";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import User from "../src/models/userModel.js";
+import AuditLog from "../src/admin/models/AuditLog.js";
 import routes from "../src/admin/routes/simpleAuthRoutes.js?adminAccountTests";
 
 describe("admin accounts in users collection", () => {
@@ -34,13 +35,23 @@ describe("admin accounts in users collection", () => {
     expect(await bcrypt.compare(payload.password, saved.password)).to.equal(true);
     expect(created.body.admin).not.to.have.property("password");
     const find = sandbox.stub(User, "findOne").resolves(saved);
+    const audit = sandbox.stub(AuditLog, "create").resolves();
     const login = await request(app).post("/api/admin/auth/login").send({ email: payload.email, password: payload.password }).expect(200);
+    expect(audit.firstCall.args[0]).to.include({ adminEmail: "newadmin@example.com", action: "LOGIN", status: "SUCCESS" });
+    expect(audit.firstCall.args[0]).not.to.have.property("password");
     expect(find.firstCall.args[0]).to.deep.equal({ email: "newadmin@example.com", role: "admin", isActive: true });
     expect(login.body.admin._id).to.equal(String(saved._id));
     const profile = await request(app).get("/api/admin/auth/profile").set("Authorization", `Bearer ${login.body.token}`).expect(200);
     expect(profile.body.admin.email).to.equal(saved.email);
     find.resolves(null);
     await request(app).get("/api/admin/auth/profile").set("Authorization", `Bearer ${login.body.token}`).expect(401);
+  });
+  it("records failed login attempts without storing passwords", async () => {
+    sandbox.stub(User, "findOne").resolves(null);
+    const audit = sandbox.stub(AuditLog, "create").resolves();
+    await request(app).post("/api/admin/auth/login").send({ email: "missing@example.com", password: "wrong-password" }).expect(401);
+    expect(audit.firstCall.args[0]).to.include({ adminEmail: "missing@example.com", action: "LOGIN", status: "FAILURE" });
+    expect(JSON.stringify(audit.firstCall.args[0])).not.to.include("wrong-password");
   });
   it("rejects invalid input and mismatched confirmation without writing", async () => {
     const create = sandbox.stub(User, "create");

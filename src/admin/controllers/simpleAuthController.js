@@ -1,9 +1,28 @@
 import bcrypt from "bcryptjs";
 import User from "../models/User.js";
+import AuditLog from "../models/AuditLog.js";
 import { generateAdminToken, verifyAdminPassword, hashPassword } from "../middleware/simpleAdminAuth.js";
 import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
+
+const logLogin = async ({ email, admin, ipAddress, status }) => {
+  try {
+    await AuditLog.create({
+      adminId: admin?._id,
+      adminEmail: email,
+      action: "LOGIN",
+      entityType: "USER",
+      entityId: admin?._id,
+      entityName: admin?.fullName,
+      ipAddress,
+      status,
+      details: status === "SUCCESS" ? "Admin login successful" : "Admin login failed",
+    });
+  } catch (error) {
+    console.error("AuditLog write failed:", error.message);
+  }
+};
 
 export const adminLogin = async (req, res) => {
   try {
@@ -21,7 +40,11 @@ export const adminLogin = async (req, res) => {
       admin = await User.findOne({ email: normalizedEmail, role: "admin", isActive: true });
       valid = Boolean(admin?.password) && await bcrypt.compare(password, admin.password);
     }
-    if (!valid) return res.status(401).json({ success: false, message: "Invalid email or password" });
+    if (!valid) {
+      await logLogin({ email: normalizedEmail, admin, ipAddress: req.ip, status: "FAILURE" });
+      return res.status(401).json({ success: false, message: "Invalid email or password" });
+    }
+    await logLogin({ email: normalizedEmail, admin, ipAddress: req.ip, status: "SUCCESS" });
     const token = generateAdminToken(admin?.email || process.env.ADMIN_EMAIL, admin?._id);
     res.json({ success: true, message: "Login successful", token,
       admin: admin ? adminResponse(admin) : { email: process.env.ADMIN_EMAIL, role: "admin" } });
