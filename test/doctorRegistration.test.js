@@ -87,11 +87,27 @@ describe('Doctor registration and optional login role', () => {
     expect(create.called).to.equal(false);
   });
 
-  it('accepts consultant aliases without generating a QR', async () => {
-    const { res } = await register({ accountType: undefined, role: 'consultant', accountRole: 'consultant' });
-    expect(res.status.firstCall.args[0]).to.equal(201);
-    expect(res.json.firstCall.args[0].user.accountType).to.equal('consultant');
-    expect(res.json.firstCall.args[0].user.doctorQrCode).to.equal(undefined);
+  for (const fields of [
+    { role: 'consultant', accountRole: 'consultant' },
+    { role: 'counselor', accountRole: 'counselor' },
+    { role: 'counsellor', accountRole: ' Counsellor ' },
+    { accountType: 'Consultant', role: 'consultant', accountRole: 'counselor' },
+  ]) {
+    it(`registers Consultant with ${JSON.stringify(fields)}`, async () => {
+      const { res } = await register({ accountType: undefined, ...fields });
+      expect(res.status.firstCall.args[0]).to.equal(201);
+      const { user } = res.json.firstCall.args[0];
+      expect(user.accountType).to.equal('consultant');
+      expect(user.role).to.equal('counsellor');
+      expect(user.doctorQrCode).to.equal(undefined);
+    });
+  }
+
+  it('rejects a doctor role paired with a legacy consultant account type', async () => {
+    const { res, create } = await register({ accountType: undefined, role: 'doctor', accountRole: 'counselor' });
+    expect(res.status.firstCall.args[0]).to.equal(400);
+    expect(res.json.firstCall.args[0].message).to.equal('Account type fields must agree: Doctor or Consultant');
+    expect(create.called).to.equal(false);
   });
 
   it('persists Consultant without generating a QR', async () => {

@@ -2158,7 +2158,8 @@ export const completeRegistration = async (req, res) => {
     ];
     const requestedRole = String(req.body.role ?? "").trim().toLowerCase();
     const accountTypes = [req.body.accountType, req.body.accountRole]
-      .map(value => String(value ?? "").trim().toLowerCase())
+      .map(value => normalizeRole(value ?? ""))
+      .map(value => value === "counsellor" ? "consultant" : value)
       .filter(Boolean);
     if (professionalTypes.includes(requestedRole)) accountTypes.push(requestedRole);
     if (staffTypes.includes(requestedRole) && accountTypes.length > 0) {
