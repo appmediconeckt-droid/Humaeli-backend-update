@@ -1,5 +1,7 @@
 import User from '../models/User.js';
 import { staffRoles } from '../../utils/clinicAccess.js';
+import Session from '../../models/sessionModel.js';
+import mongoose from 'mongoose';
 
 export const getDoctorStaff = async (req, res) => {
   try {
@@ -9,8 +11,10 @@ export const getDoctorStaff = async (req, res) => {
     if (!['doctor', 'staff'].includes(type)) {
       return res.status(400).json({ success: false, message: 'type must be doctor or staff' });
     }
+    const search = String(req.query.search || '').trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const searchFilter = search ? { $or: [{ fullName: { $regex: search, $options: 'i' } }, { email: { $regex: search, $options: 'i' } }] } : {};
     if (type === 'staff') {
-      const staffFilter = { role: { $in: staffRoles } };
+      const staffFilter = { role: { $in: staffRoles }, ...searchFilter };
       const [staff, total] = await Promise.all([
         User.find(staffFilter).select('fullName email phoneNumber phoneCountryCode role assignedDoctor clinic_id staffId isActive createdAt')
           .sort({ createdAt: -1, _id: -1 }).skip((page - 1) * limit).limit(limit).lean(),
@@ -26,7 +30,7 @@ export const getDoctorStaff = async (req, res) => {
         pagination: { page, limit, total, totalPages: Math.ceil(total / limit) },
       });
     }
-    const filter = { role: 'doctor' };
+    const filter = { role: 'doctor', ...searchFilter };
     const [doctors, total] = await Promise.all([
       User.find(filter).select('fullName email phoneNumber phoneCountryCode role accountType qualification specialization isActive createdAt')
         .sort({ createdAt: -1, _id: -1 }).skip((page - 1) * limit).limit(limit).lean(),
@@ -48,4 +52,30 @@ export const getDoctorStaff = async (req, res) => {
     console.error('Admin doctor staff list failed:', error.message);
     return res.status(500).json({ success: false, message: 'Could not load doctors and staff' });
   }
+};
+
+export const updateDoctorStaff = async (req, res) => {
+  try {
+    const { type, id } = req.params;
+    if (!['doctor', 'staff'].includes(type) || !mongoose.isValidObjectId(id)) return res.status(400).json({ message: 'Invalid account' });
+    const { fullName, email, phoneNumber, specialization } = req.body;
+    if (typeof fullName !== 'string' || !fullName.trim() || typeof email !== 'string' || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()) || typeof phoneNumber !== 'string' || (type === 'doctor' && (!Array.isArray(specialization) || !specialization.every(v => typeof v === 'string')))) return res.status(400).json({ message: 'Invalid account details' });
+    const user = await User.findOne({ _id: id, role: type === 'doctor' ? 'doctor' : { $in: staffRoles } });
+    if (!user) return res.status(404).json({ message: 'Account not found' });
+    user.fullName = fullName.trim(); user.email = email.trim().toLowerCase(); user.phoneNumber = phoneNumber.trim();
+    if (type === 'doctor') user.specialization = specialization;
+    await user.save();
+    return res.json({ success: true });
+  } catch (error) { return res.status(error.code === 11000 ? 409 : error.name === 'ValidationError' ? 400 : 500).json({ message: error.code === 11000 ? 'Email or phone already in use' : error.name === 'ValidationError' ? error.message : 'Unable to update account' }); }
+};
+
+export const setDoctorStaffStatus = async (req, res) => {
+  try {
+    const { type, id } = req.params;
+    if (!['doctor', 'staff'].includes(type) || !mongoose.isValidObjectId(id) || typeof req.body.isActive !== 'boolean') return res.status(400).json({ message: 'Invalid account or status' });
+    const user = await User.findOneAndUpdate({ _id: id, role: type === 'doctor' ? 'doctor' : { $in: staffRoles } }, { $set: { isActive: req.body.isActive } }, { new: true }).select('_id isActive');
+    if (!user) return res.status(404).json({ message: 'Account not found' });
+    if (!user.isActive) await Session.updateMany({ userId: user._id, isActive: true }, { $set: { isActive: false, logoutAt: new Date() } });
+    return res.json({ success: true, data: user });
+  } catch { return res.status(500).json({ message: 'Unable to update account status' }); }
 };
