@@ -1,6 +1,6 @@
 import express from "express";
 import rateLimit from "express-rate-limit";
-import { createAdmin, adminLogin, getAdminProfile, adminLogout, changePassword } from "../controllers/simpleAuthController.js";
+import { createAdmin, adminLogin, getAdminProfile, updateAdminProfile, adminLogout, changePassword } from "../controllers/simpleAuthController.js";
 import { verifyAdminToken } from "../middleware/simpleAdminAuth.js";
 
 const router = express.Router();
@@ -14,6 +14,7 @@ router.post("/login", rateLimit({
 }), adminLogin);
 router.post("/create-admin", verifyAdminToken, createAdmin);
 router.get("/profile", verifyAdminToken, getAdminProfile);
+router.put("/profile", verifyAdminToken, updateAdminProfile);
 router.post("/logout", verifyAdminToken, adminLogout);
 router.post("/change-password", verifyAdminToken, changePassword);
 

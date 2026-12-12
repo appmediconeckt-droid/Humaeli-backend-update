@@ -1,5 +1,6 @@
 import bcrypt from "bcryptjs";
 import User from "../models/User.js";
+import AdminProfile from '../models/AdminProfile.js';
 import AuditLog from "../models/AuditLog.js";
 import { generateAdminToken, verifyAdminPassword, hashPassword } from "../middleware/simpleAdminAuth.js";
 import fs from "fs";
@@ -61,9 +62,10 @@ export const adminLogin = async (req, res) => {
 export const getAdminProfile = async (req, res) => {
   try {
     const token = req.headers.authorization?.replace("Bearer ", "");
+    const ownerProfile = req.user.id ? null : await AdminProfile.findOne({ email: req.user.email });
     res.json({
       success: true,
-      admin: { ...req.user },
+      admin: { ...req.user, fullName: req.user.fullName || ownerProfile?.fullName || '' },
       token
     });
   } catch (err) {
@@ -71,6 +73,23 @@ export const getAdminProfile = async (req, res) => {
       success: false,
       message: "Failed to get profile"
     });
+  }
+};
+
+export const updateAdminProfile = async (req, res) => {
+  const fullName = typeof req.body?.fullName === 'string' ? req.body.fullName.trim() : '';
+  if (!fullName || fullName.length > 150) return res.status(400).json({ success: false, message: 'Enter a name of up to 150 characters' });
+  try {
+    if (req.user.id) {
+      const admin = await User.findOneAndUpdate({ _id: req.user.id, role: 'admin', isActive: true }, { $set: { fullName } }, { new: true, runValidators: true });
+      if (!admin) return res.status(404).json({ success: false, message: 'Admin account not found' });
+    } else {
+      await AdminProfile.findOneAndUpdate({ email: req.user.email }, { $set: { fullName } }, { upsert: true, new: true, runValidators: true });
+    }
+    return res.json({ success: true, admin: { ...req.user, fullName } });
+  } catch (error) {
+    console.error('Admin profile update failed:', error.message);
+    return res.status(500).json({ success: false, message: 'Failed to update profile' });
   }
 };
 
