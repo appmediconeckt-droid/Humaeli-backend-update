@@ -15,6 +15,27 @@ const logAccountAction = async (req, user, type, action, changes) => {
   } catch (error) { console.error('Doctor/staff audit log failed:', error.message); }
 };
 
+export const getDoctorStaffStats = async (req, res) => {
+  try {
+    const type = String(req.query.type || 'doctor').trim().toLowerCase();
+    if (!['doctor', 'staff'].includes(type)) return res.status(400).json({ success: false, message: 'type must be doctor or staff' });
+    const filter = { role: type === 'doctor' ? 'doctor' : { $in: staffRoles } };
+    const monthStart = new Date();
+    monthStart.setDate(1);
+    monthStart.setHours(0, 0, 0, 0);
+    const [total, active, inactive, newThisMonth] = await Promise.all([
+      User.countDocuments(filter),
+      User.countDocuments({ ...filter, isActive: true }),
+      User.countDocuments({ ...filter, isActive: false }),
+      User.countDocuments({ ...filter, createdAt: { $gte: monthStart } }),
+    ]);
+    return res.json({ success: true, data: { total, active, inactive, newThisMonth } });
+  } catch (error) {
+    console.error('Doctor/staff statistics failed:', error.message);
+    return res.status(500).json({ success: false, message: 'Could not load account summary' });
+  }
+};
+
 export const getDoctorStaff = async (req, res) => {
   try {
     const page = Math.max(1, Number.parseInt(req.query.page, 10) || 1);
