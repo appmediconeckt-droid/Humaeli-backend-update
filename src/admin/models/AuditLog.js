@@ -7,7 +7,8 @@ const auditLogSchema = new mongoose.Schema(
     actorEmail: { type: String },
     actorRole: { type: String },
     action: { type: String, enum: ["CREATE", "UPDATE", "DELETE", "ACTIVATE", "DEACTIVATE", "VERIFY", "LOGIN", "LOGOUT", "REFUND"], required: true },
-    entityType: { type: String, enum: ["USER", "COUNSELOR", "SETTINGS", "CONTENT", "TRANSACTION", "SUPPORT"], required: true },
+    entityType: { type: String, enum: ["USER", "COUNSELOR", "DOCTOR", "STAFF", "SETTINGS", "CONTENT", "TRANSACTION", "SUPPORT"], required: true },
+    staffRole: { type: String },
     entityId: { type: mongoose.Schema.Types.ObjectId },
     entityName: { type: String },
     changes: { type: Object }, // Store what was changed

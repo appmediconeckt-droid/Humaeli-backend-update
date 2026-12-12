@@ -51,7 +51,12 @@ export const getUserById = async (req, res) => {
 
 export const updateUser = async (req, res) => {
   try {
-    const user = await User.findByIdAndUpdate(req.params.id, req.body, { returnDocument: 'after' });
+    // The editor may submit the entire user record, including its immutable ID.
+    // Treat the payload as field values, not database update operators.
+    const updates = Object.fromEntries(
+      Object.entries(req.body || {}).filter(([key]) => key !== '_id' && key !== 'id' && !key.startsWith('$') && !key.includes('.'))
+    );
+    const user = await User.findByIdAndUpdate(req.params.id, { $set: updates }, { returnDocument: 'after' });
     if (!user) {
       return res.status(404).json({ success: false, message: "User not found" });
     }

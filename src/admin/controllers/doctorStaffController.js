@@ -2,6 +2,18 @@ import User from '../models/User.js';
 import { staffRoles } from '../../utils/clinicAccess.js';
 import Session from '../../models/sessionModel.js';
 import mongoose from 'mongoose';
+import AuditLog from '../models/AuditLog.js';
+
+const logAccountAction = async (req, user, type, action, changes) => {
+  try {
+    await AuditLog.create({
+      ...(req.user?.id && mongoose.isValidObjectId(req.user.id) ? { adminId: req.user.id } : {}),
+      adminEmail: req.user?.email, action, entityType: type === 'doctor' ? 'DOCTOR' : 'STAFF',
+      ...(type === 'staff' ? { staffRole: user.role } : {}),
+      entityId: user._id, entityName: user.fullName, changes, ipAddress: req.ip,
+    });
+  } catch (error) { console.error('Doctor/staff audit log failed:', error.message); }
+};
 
 export const getDoctorStaff = async (req, res) => {
   try {
@@ -62,9 +74,12 @@ export const updateDoctorStaff = async (req, res) => {
     if (typeof fullName !== 'string' || !fullName.trim() || typeof email !== 'string' || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()) || typeof phoneNumber !== 'string' || (type === 'doctor' && (!Array.isArray(specialization) || !specialization.every(v => typeof v === 'string')))) return res.status(400).json({ message: 'Invalid account details' });
     const user = await User.findOne({ _id: id, role: type === 'doctor' ? 'doctor' : { $in: staffRoles } });
     if (!user) return res.status(404).json({ message: 'Account not found' });
+    const before = { fullName: user.fullName, email: user.email, phoneNumber: user.phoneNumber, ...(type === 'doctor' ? { specialization: [...(user.specialization || [])] } : {}) };
     user.fullName = fullName.trim(); user.email = email.trim().toLowerCase(); user.phoneNumber = phoneNumber.trim();
     if (type === 'doctor') user.specialization = specialization;
     await user.save();
+    const changes = Object.fromEntries(Object.entries(before).filter(([key, value]) => JSON.stringify(value) !== JSON.stringify(user[key])).map(([key, value]) => [key, { from: value, to: user[key] }]));
+    if (Object.keys(changes).length) await logAccountAction(req, user, type, 'UPDATE', changes);
     return res.json({ success: true });
   } catch (error) { return res.status(error.code === 11000 ? 409 : error.name === 'ValidationError' ? 400 : 500).json({ message: error.code === 11000 ? 'Email or phone already in use' : error.name === 'ValidationError' ? error.message : 'Unable to update account' }); }
 };
@@ -73,9 +88,10 @@ export const setDoctorStaffStatus = async (req, res) => {
   try {
     const { type, id } = req.params;
     if (!['doctor', 'staff'].includes(type) || !mongoose.isValidObjectId(id) || typeof req.body.isActive !== 'boolean') return res.status(400).json({ message: 'Invalid account or status' });
-    const user = await User.findOneAndUpdate({ _id: id, role: type === 'doctor' ? 'doctor' : { $in: staffRoles } }, { $set: { isActive: req.body.isActive } }, { new: true }).select('_id isActive');
+    const user = await User.findOneAndUpdate({ _id: id, role: type === 'doctor' ? 'doctor' : { $in: staffRoles } }, { $set: { isActive: req.body.isActive } }, { new: false }).select('_id isActive fullName role');
     if (!user) return res.status(404).json({ message: 'Account not found' });
-    if (!user.isActive) await Session.updateMany({ userId: user._id, isActive: true }, { $set: { isActive: false, logoutAt: new Date() } });
-    return res.json({ success: true, data: user });
+    if (user.isActive !== req.body.isActive) await logAccountAction(req, user, type, req.body.isActive ? 'ACTIVATE' : 'DEACTIVATE', { isActive: { from: user.isActive, to: req.body.isActive } });
+    if (!req.body.isActive) await Session.updateMany({ userId: user._id, isActive: true }, { $set: { isActive: false, logoutAt: new Date() } });
+    return res.json({ success: true, data: { _id: user._id, isActive: req.body.isActive } });
   } catch { return res.status(500).json({ message: 'Unable to update account status' }); }
 };

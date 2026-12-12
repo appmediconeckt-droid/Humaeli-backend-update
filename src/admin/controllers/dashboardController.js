@@ -192,7 +192,7 @@ export const getRevenueTimeSeries = async (req, res) => {
 
 export const getAuditLogs = async (req, res) => {
   try {
-    const { action, entityType } = req.query;
+    const { action, entityType, staffRole } = req.query;
     const page = Math.max(1, Number.parseInt(req.query.page, 10) || 1);
     const limit = Math.min(100, Math.max(1, Number.parseInt(req.query.limit, 10) || 20));
     const skip = (page - 1) * limit;
@@ -200,6 +200,7 @@ export const getAuditLogs = async (req, res) => {
     let filter = {};
     if (action) filter.action = action;
     if (entityType) filter.entityType = entityType;
+    if (entityType === 'STAFF' && staffRole) filter.staffRole = staffRole;
 
     const logs = await AuditLog.find(filter)
       .populate("adminId", "fullName email")
@@ -221,6 +222,9 @@ export const getAuditLogs = async (req, res) => {
 
 export const getNotifications = async (req, res) => {
   try {
+    const snapshotAt = new Date();
+    const seenTime = Number(req.query.unreadSince);
+    const unreadSince = new Date(Number.isFinite(seenTime) && seenTime > 0 ? Math.min(seenTime, snapshotAt.getTime()) : 0);
     const since24h = new Date(Date.now() - 24 * 60 * 60 * 1000);
     const since7d = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
 
@@ -357,9 +361,19 @@ export const getNotifications = async (req, res) => {
       });
     }
 
+    const [unreadSupport, unreadCounselors, unreadPayouts, unreadUsers, unreadFailures] = await Promise.all([
+      SupportTicket.countDocuments({ unreadByAdmin: true, lastMessageAt: { $gt: unreadSince, $lte: snapshotAt } }),
+      User.countDocuments({ role: 'counsellor', isVerified: false, createdAt: { $gt: unreadSince, $lte: snapshotAt } }),
+      Payout.countDocuments({ status: 'PENDING', createdAt: { $gt: unreadSince, $lte: snapshotAt } }),
+      User.countDocuments({ role: 'user', createdAt: { $gte: since24h, $gt: unreadSince, $lte: snapshotAt } }),
+      AuditLog.countDocuments({ status: 'FAILURE', createdAt: { $gte: since7d, $gt: unreadSince, $lte: snapshotAt } }),
+    ]);
+    const unreadCounts = { support_unread: unreadSupport, counselor_verify: unreadCounselors, payout_pending: unreadPayouts, new_users: unreadUsers, audit_failures: unreadFailures };
+    for (const group of groups) group.unreadCount = unreadCounts[group.key] || 0;
     const total = groups.reduce((acc, g) => acc + g.count, 0);
+    const unreadTotal = groups.reduce((acc, g) => acc + g.unreadCount, 0);
 
-    res.json({ success: true, data: { total, groups } });
+    res.json({ success: true, data: { total, unreadTotal, snapshotAt, groups } });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
   }
