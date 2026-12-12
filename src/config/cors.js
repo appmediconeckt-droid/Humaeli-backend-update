@@ -23,11 +23,11 @@ export const configuredOrigins = splitEnvOrigins(
 );
 
 export const allowedOrigins = [
-  "http://localhost:3000",
-  "http://localhost:4173",
+
   "http://localhost:5173",
   "https://www.humaeli.com",
   "https://humaeli.com",
+  "https://admin.humaeli.com",
   ...configuredOrigins,
 ];
 
