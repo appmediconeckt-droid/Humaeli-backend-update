@@ -15,6 +15,7 @@ describe('Staff temporary password email', () => {
   const password = 'Temp@12345';
   const request = () => ({ user: { _id: 'doctor-1' }, body: {
     role: 'nurse', fullName: 'New Staff', email: ' Staff@Example.test ', phoneNumber: '9876543210', password,
+    date_of_birth: '1995-05-10', gender: 'Female', hire_date: '2025-01-15',
   } });
   beforeEach(() => {
     sinon.stub(User, 'findById').returns({ select: async () => ({ role: 'doctor', isActive: true }) });
@@ -27,6 +28,22 @@ describe('Staff temporary password email', () => {
     sinon.stub(staffWelcomeEmailDelivery, 'wait').resolves();
   });
   afterEach(() => sinon.restore());
+
+  it('requires and saves date of birth, gender and hire date', async () => {
+    for (const field of ['date_of_birth', 'gender', 'hire_date']) {
+      const req = request(); delete req.body[field];
+      const res = response(); await addStaff(req, res);
+      expect(res.statusCode).to.equal(400);
+    }
+    const invalid = request(); invalid.body.date_of_birth = '2024-02-30';
+    expect((await addStaff(invalid, response())).statusCode).to.equal(400);
+    expect(created.called).to.equal(false);
+    const res = response(); await addStaff(request(), res);
+    expect(res.statusCode).to.equal(201);
+    expect(created.firstCall.args[0].gender).to.equal('female');
+    expect(created.firstCall.args[0].dateOfBirth.toISOString()).to.equal('1995-05-10T00:00:00.000Z');
+    expect(created.firstCall.args[0].hireDate.toISOString()).to.equal('2025-01-15T00:00:00.000Z');
+  });
 
   it('emails the saved staff password to the normalized staff address and only stores its hash', async () => {
     const res = response();

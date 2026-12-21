@@ -29,6 +29,7 @@ export const verifyOtp = async (req, res) => {
     const newSession = new Session({
       userId: user._id,
       isActive: true,
+      deviceId: req.get('x-device-id') || null,
       lastActivityAt: new Date(),
       createdAt: new Date(),
       // Do NOT store accessToken here – only refreshToken will be added

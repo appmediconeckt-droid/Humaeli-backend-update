@@ -22,6 +22,13 @@ const notificationTypeToPushType = {
   system: "SYSTEM",
 };
 
+// Chat push payloads may reach a lock screen or third-party push service.
+// Keep navigation metadata only; never copy message text or arbitrary extras.
+export function chatPushData(data = {}) {
+  const keys = ['type', 'chatId', 'storageChatId', 'publicChatId', 'userId', 'counselorId', 'senderId', 'senderRole', 'senderName', 'senderPhoto', 'recipientRole', 'messageId', 'contentType', 'userName', 'counselorName', 'counselorPhoto'];
+  return Object.fromEntries(keys.filter(key => data[key] != null).map(key => [key, data[key]]));
+}
+
 export const createNotification = async ({
   recipientId,
   actorId = null,
@@ -66,20 +73,22 @@ export const createNotification = async ({
       .lean();
 
     if (recipient?.fcmToken) {
+      const safeData = type === 'message' ? chatPushData(data) : data;
+      const pushMessage = type === 'message' ? 'New message' : message;
       const pushData = {
         type: data?.type || notificationTypeToPushType[type] || String(type).toUpperCase(),
         notificationId: String(notification._id),
         recipientId: String(recipientId),
         recipientRole: recipient.role || "",
         title,
-        body: message,
-        ...data,
+        ...safeData,
+        body: pushMessage,
       };
 
       await sendPushNotification({
         token: recipient.fcmToken,
         title,
-        body: message,
+        body: pushMessage,
         data: pushData,
       });
     }
@@ -178,17 +187,19 @@ export const createNotificationSafely = async ({
             userId: recipientId,
             isActive: true,
           }))) return;
+          const safeData = type === 'message' ? chatPushData(data) : data;
+          const pushMessage = type === 'message' ? 'New message' : message;
           await sendPushNotification({
             token,
             title,
-            body: message,
+            body: pushMessage,
             dataOnly: pushDataOnly,
             data: {
-              ...data,
+              ...safeData,
               notificationId: notification._id,
               type: pushType || data?.type || notificationTypeToPushType[type] || type,
               title,
-              body: message,
+              body: pushMessage,
               actionUrl,
             },
           });

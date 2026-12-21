@@ -91,12 +91,9 @@ export const formatTokenStatus = (own, records, doctor, ranges = [], breaks = []
   };
 };
 
-export const getMyTokenStatus = async (req, res) => {
-  try {
-    const userId = recordId(req.user?._id || req.user?.id || req.userId || req.user?.userId);
-    if (!userId) {
-      return res.status(401).json({ success: false, message: "Authentication required" });
-    }
+export const loadPatientTokenStatus = async (patientId) => {
+    const userId = recordId(patientId);
+    if (!userId) throw new Error("Authentication required");
     const byPatient = await optionalTokenLookup("online appointment", () => Appointment.find({ patient: userId }), []);
     const byPatientId = Array.isArray(byPatient) && byPatient.length > 0
       ? []
@@ -140,6 +137,14 @@ export const getMyTokenStatus = async (req, res) => {
         return null;
       }
     }))).filter(Boolean);
+    return appointments;
+};
+
+export const getMyTokenStatus = async (req, res) => {
+  try {
+    const userId = recordId(req.user?._id || req.user?.id || req.userId || req.user?.userId);
+    if (!userId) return res.status(401).json({ success: false, message: "Authentication required" });
+    const appointments = await loadPatientTokenStatus(userId);
     res.set("Cache-Control", "private, no-store");
     return res.json({ success: true, appointments });
   } catch (error) {

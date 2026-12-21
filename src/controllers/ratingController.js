@@ -10,9 +10,9 @@ import {
 
 // Recompute and persist a counselor's aggregate rating + count from the Rating
 // collection. Kept in one place so submit/delete stay consistent.
-const recomputeCounselorRating = async (counselorId) => {
+export const recomputeCounselorRating = async (counselorId) => {
   const result = await Rating.aggregate([
-    { $match: { counselorId: new mongoose.Types.ObjectId(counselorId) } },
+    { $match: { counselorId: new mongoose.Types.ObjectId(counselorId), hidden: { $ne: true } } },
     {
       $group: {
         _id: "$counselorId",
@@ -115,7 +115,7 @@ export const getCounselorRatings = async (req, res) => {
       return res.status(400).json({ error: "Invalid counselor id" });
     }
 
-    const ratings = await Rating.find({ counselorId })
+    const ratings = await Rating.find({ counselorId, hidden: { $ne: true } })
       .sort({ createdAt: -1 })
       .limit(50)
       .populate("userId", "fullName profilePhoto")

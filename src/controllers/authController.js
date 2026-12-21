@@ -1,3 +1,4 @@
+import { isSessionExpired, SESSION_IDLE_MS } from "../utils/sessionExpiry.js";
 import { attachDoctorRatings } from '../services/doctorRatingService.js';
 import { feeCurrency, validFee, isConsultationCurrency } from '../utils/consultationCurrency.js';
 import { emitResourceUpdated } from "../services/portalRealtimeService.js";
@@ -646,8 +647,10 @@ export const updateUserById = async (req, res) => {
     }
     const isPatientUser = normalizeRole(currentUser.role) === "user";
 
-    if (isPatientUser) {
-      let contact = req.body.emergencyContact ?? currentUser.emergencyContact;
+    // Partial updates (including Google onboarding) do not submit a profile
+    // emergency contact. Validate it when the profile form sends it.
+    if (isPatientUser && Object.prototype.hasOwnProperty.call(req.body, "emergencyContact")) {
+      let contact = req.body.emergencyContact;
       if (typeof contact === "string") {
         try { contact = JSON.parse(contact); } catch { contact = null; }
       }
@@ -1340,10 +1343,11 @@ export const updateUserById = async (req, res) => {
     }
 
     // 7. Handle counsellor-specific fields
-    if (["counsellor", "doctor"].includes(currentUser.role)) {
+    if (["counsellor", "counselor", "counsellour", "consultant", "doctor"].includes(currentUser.role)) {
       const counsellorFields = [
         "qualification",
         "specialization",
+        "concerns",
         "experience",
         "location",
         "consultationMode",
@@ -1357,7 +1361,7 @@ export const updateUserById = async (req, res) => {
 
       for (const field of counsellorFields) {
         if (req.body[field] !== undefined && req.body[field] !== "") {
-          if (["specialization", "languages", "consultationMode"].includes(field)) {
+          if (["specialization", "concerns", "languages", "consultationMode"].includes(field)) {
             updates[field] = normalizeProfileArrayField(req.body[field]);
           } else if (isObjectValue(req.body[field])) {
             return rejectPrimitiveProfileField(res, field);
@@ -1492,6 +1496,7 @@ export const updateUserById = async (req, res) => {
         consultationCurrency: feeCurrency(updatedUser),
         qualification: updatedUser.qualification,
         specialization: updatedUser.specialization,
+        concerns: updatedUser.concerns || [],
         experience: updatedUser.experience,
         location: updatedUser.location,
         consultationMode: updatedUser.consultationMode,
@@ -2523,10 +2528,7 @@ export const completeRegistration = async (req, res) => {
 };
 
 /// ================= LOGIN USER (One‑device policy – now only *detect*) =================
-const WEB_SESSION_STALE_MS = Math.max(
-  60_000,
-  Number(process.env.WEB_SESSION_STALE_MS) || 30 * 24 * 60 * 60 * 1000,
-);
+const WEB_SESSION_STALE_MS = SESSION_IDLE_MS;
 
 const expireStaleLoginSessions = async (userId) => {
   const staleBefore = new Date(Date.now() - WEB_SESSION_STALE_MS);
@@ -2606,7 +2608,14 @@ export const loginUser = async (req, res) => {
       isActive: true,
     });
 
-    if (activeSession) {
+    const deviceId = req.get?.('x-device-id') || null;
+    if (activeSession && deviceId && activeSession.deviceId === deviceId) {
+      await Session.updateOne(
+        { _id: activeSession._id, userId: user._id, isActive: true },
+        { $set: { isActive: false, logoutAt: new Date() } },
+      );
+      await revokeUserSessions(user._id, [activeSession._id]);
+    } else if (activeSession) {
       // Do NOT log the user out here – just tell the client what to do
       return res.status(409).json({
         message: "Already login",
@@ -2634,6 +2643,7 @@ export const loginUser = async (req, res) => {
       userId: user._id,
       refreshToken,
       isActive: true,
+      deviceId: req.get?.('x-device-id') || null,
       lastActivityAt: new Date(),
     });
     await markUserOnline(user);
@@ -2892,6 +2902,7 @@ export const googleAuth = async (req, res) => {
       userId: user._id,
       refreshToken,
       isActive: true,
+      deviceId: req.get?.('x-device-id') || null,
       lastActivityAt: new Date(),
     });
     await markUserOnline(user);
@@ -3301,6 +3312,7 @@ export const verifyLoginOTP = async (req, res) => {
       userId: user._id,
       refreshToken,
       isActive: true,
+      deviceId: req.get?.('x-device-id') || null,
       lastActivityAt: new Date(),
     });
     await markUserOnline(user);
@@ -3350,8 +3362,8 @@ export const refreshAccessToken = async (req, res) => {
     // Find session using sessionId from refresh token
     const session = await Session.findById(decoded.sessionId);
 
-    if (!session || !session.isActive) {
-      return res.status(401).json({ message: "Session expired" });
+    if (!session || !session.isActive || isSessionExpired(session)) {
+      return res.status(401).json({ message: "Session expired", code: "SESSION_EXPIRED" });
     }
 
     if (session.refreshToken !== incomingRefreshToken) {
@@ -3369,7 +3381,6 @@ export const refreshAccessToken = async (req, res) => {
 
     // Update session with new refresh token
     session.refreshToken = newRefreshToken;
-    session.lastActivityAt = new Date();
     await session.save();
     await markUserOnline(user);
 
@@ -3397,7 +3408,12 @@ export const sessionHeartbeat = async (req, res) => {
       return res.status(401).json({
         success: false,
         message: "Active session not found",
+        code: "SESSION_EXPIRED",
       });
+    }
+
+    if (req.get('x-user-activity') !== '1' || req.get('x-background-request') === '1') {
+      return res.status(204).send();
     }
 
     const result = await Session.updateOne(
@@ -3409,6 +3425,7 @@ export const sessionHeartbeat = async (req, res) => {
       return res.status(401).json({
         success: false,
         message: "Session expired",
+        code: "SESSION_EXPIRED",
       });
     }
 
@@ -3647,6 +3664,7 @@ export const getAllCounsellors = async (req, res) => {
       const liveOnline = global.socketHandler?.isUserOnline(counsellor._id) === true;
       return {
         ...counsellor,
+        concerns: Array.isArray(counsellor.concerns) ? counsellor.concerns : [],
         patientConversationCount:
           patientConversationCountByCounsellor.get(String(counsellor._id)) || 0,
         isOnline: liveOnline,
@@ -3825,12 +3843,13 @@ export const getMyProfile = async (req, res) => {
     if (user.role === "doctor") Object.assign(formattedProfile, privateDoctorProfile(user));
 
     // Add counsellor-specific fields if user is counsellor
-    if (["counsellor", "doctor"].includes(user.role)) {
+    if (["counsellor", "counselor", "counsellour", "consultant", "doctor"].includes(user.role)) {
       formattedProfile.qualification = user.qualification;
       formattedProfile.acceptedPaymentMethods = user.acceptedPaymentMethods;
       formattedProfile.consultationFee = user.consultationFee;
       formattedProfile.consultationCurrency = feeCurrency(user);
       formattedProfile.specialization = user.specialization;
+      formattedProfile.concerns = user.concerns || [];
       formattedProfile.experience = user.experience;
       formattedProfile.location = user.location;
       formattedProfile.consultationMode = user.consultationMode;

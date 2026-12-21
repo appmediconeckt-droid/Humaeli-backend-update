@@ -15,6 +15,7 @@ export function latestPatientVitals(online, walkins) {
       const time = Date.parse(recordedAt);
       if (!Number.isFinite(time)) continue;
       vitals.recorded_at = recordedAt;
+      if (value.recorded_role) vitals.recorded_role = value.recorded_role;
       vitals.temperature_unit = value.temperature_unit || 'C';
       snapshots.push({ vitals, source, appointmentId: String(row._id || row.id), appointmentDate: row.appointment_date, time });
     }

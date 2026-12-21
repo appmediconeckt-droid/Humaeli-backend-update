@@ -64,7 +64,14 @@ export async function recoverAppointmentPayment(orderId) {
     requireRecordEnvironment(fresh);
     const result = await appointmentGateway.orders.fetchPayments(orderId);
     const payment = result?.items?.find((item) => item.status === 'captured');
-    if (!payment) return { success: false, pending: true };
+    if (!payment) {
+      const attempts = result?.items || [];
+      if (attempts.length && attempts.every(item => item.status === 'failed')) {
+        await Appointment.updateOne({ _id: fresh.appointmentId, patient: fresh.userId, status: 'awaiting_payment', payment_status: { $ne: 'paid' } }, { $set: { payment_status: 'failed', payment_method: fresh.method } });
+        return { success: false, pending: false, failed: true };
+      }
+      return { success: false, pending: true };
+    }
     return completeAppointmentPayment(fresh, payment);
   });
 }

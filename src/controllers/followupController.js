@@ -75,7 +75,7 @@ export const getFollowUpById = handle(async (req, res) => {
 export const getMyFollowUps = handle(async (req, res) => {
   const patient_id = req.user?._id || req.userId;
   await reconcileFollowUps({ patient_id });
-  const rows = await FollowUp.find({ patient_id }).populate('doctor_id', 'fullName specialization experience languages profilePhoto consultationFee').populate('clinic_id', 'clinic_name location').sort({ follow_up_date: -1 }).lean();
+  const rows = await FollowUp.find({ patient_id }).populate('doctor_id', 'fullName specialization experience languages profilePhoto profileImage consultationFee').populate('clinic_id', 'clinic_name location').sort({ follow_up_date: -1 }).lean();
   const data = await Promise.all(rows.map(async row => {
     if (row.clinic_id) return jsonRecord(row);
     const previous = row.walkin_id ? await WalkinAppointment.findById(row.walkin_id).lean() : row.appointment_id ? await Appointment.findById(row.appointment_id).lean() : null;

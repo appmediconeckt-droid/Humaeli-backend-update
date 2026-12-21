@@ -51,7 +51,7 @@ describe('Doctor-created staff login', () => {
       sandbox.stub(User, 'create').callsFake(async (data) => (created = new User(data)));
       sandbox.stub(staffWelcomeEmailDelivery, 'send').resolves({ messageId: 'mock' });
       const creation = response();
-      await addStaff({ userId: doctorId, body: { full_name: 'Staff', email: 'staff@example.test', contact_number: '9876543210', password: 'StrongStaff1!', role, clinic_id: clinicId } }, creation);
+      await addStaff({ userId: doctorId, body: { full_name: 'Staff', email: 'staff@example.test', contact_number: '9876543210', password: 'StrongStaff1!', role, clinic_id: clinicId, date_of_birth: '1995-05-10', gender: 'female', hire_date: '2025-01-15' } }, creation);
       expect(creation.status.calledWith(201)).to.equal(true);
       expect(created.password).not.to.equal('StrongStaff1!');
       sandbox.stub(User, 'findOne').resolves(created);

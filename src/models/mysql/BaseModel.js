@@ -106,7 +106,10 @@ function buildWhereClause(filter = {}, tableName = "") {
       colSql = `\`${rawKey}\``;
     }
 
-    if (rawValue && typeof rawValue === "object" && !Array.isArray(rawValue) && !(rawValue instanceof Date)) {
+    if (rawValue?._bsontype === "ObjectId") {
+      conditions.push(`${colSql} = ?`);
+      params.push(String(rawValue));
+    } else if (rawValue && typeof rawValue === "object" && !Array.isArray(rawValue) && !(rawValue instanceof Date)) {
       // Operator object like { $ne: null }, { $in: [...] }, { $gt: ... }
       for (const [op, opVal] of Object.entries(rawValue)) {
         if (op === "$ne") {

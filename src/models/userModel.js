@@ -180,6 +180,7 @@ const userSchema = new mongoose.Schema({
         type: Date,
         default: null
     },
+    hireDate: { type: Date, default: null },
     bloodGroup: {
         type: String,
         enum: ["A+", "A-", "B+", "B-", "O+", "O-", "AB+", "AB-", ""],
@@ -231,6 +232,7 @@ const userSchema = new mongoose.Schema({
         type: [String],
         required: function() { return ["counsellor", "doctor"].includes(this.role) && !this.googleId; }
     },
+    concerns: { type: [String], default: [] },
     acceptedPaymentMethods: { type: [String], default: undefined, enum: ["cash", "online", "credit_card", "debit_card", "upi", "insurance"] },
     consultationCurrency: { type: String, uppercase: true, match: /^[A-Z]{3}$/ },
     consultationFee: { type: Number, min: 0, max: 9999999.99 },

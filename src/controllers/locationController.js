@@ -4,6 +4,17 @@ import { reverseGeocode } from "../services/geocodingService.js";
 import Chat from "../models/Chat.js";
 
 const MAX_HISTORY = 20;
+export const locationDependencies = { reverseGeocode };
+
+async function enrichSavedLocation(userId, lat, lng, capturedAt) {
+  try {
+    const geo = await locationDependencies.reverseGeocode(lat, lng);
+    await User.updateOne({ _id: userId, 'locationData.current.capturedAt': capturedAt }, { $set: {
+      'locationData.current.address': geo.address || '', 'locationData.current.city': geo.city || '',
+      'locationData.current.state': geo.state || '', 'locationData.current.country': geo.country || '',
+    } });
+  } catch (error) { console.warn('Reverse geocode failed:', error.message); }
+}
 
 const getClientIp = (req) =>
   (req.headers["x-forwarded-for"]?.split(",")[0] || req.socket?.remoteAddress || "").trim();
@@ -41,13 +52,7 @@ export const updateLocation = async (req, res) => {
       return res.status(401).json({ success: false, message: "Authentication required" });
     }
 
-    let geo = { address: "", city: "", state: "", country: "" };
-    try {
-      geo = await reverseGeocode(lat, lng);
-    } catch (err) {
-      console.warn("Reverse geocode failed:", err.message);
-      // continue with empty address — coords still saved
-    }
+    const geo = { address: "", city: "", state: "", country: "" };
 
     const ip = getClientIp(req);
     const now = new Date();
@@ -92,6 +97,7 @@ export const updateLocation = async (req, res) => {
       return res.status(404).json({ success: false, message: "User not found" });
     }
 
+    setImmediate(() => { void enrichSavedLocation(userId, lat, lng, now); });
     return res.status(200).json({
       success: true,
       data: {

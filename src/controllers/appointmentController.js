@@ -372,7 +372,7 @@ export const getAppointments = async (req, res) => {
       ...statusFilter,
     })
       .populate("patient", "fullName profilePhoto anonymous phoneNumber phone dateOfBirth age gender bloodGroup address locationData isActive")
-      .populate("counselor", "fullName name profilePhoto anonymous role accountType specialization experience qualification rating ratingCount consultationMode")
+      .populate("counselor", "fullName name profilePhoto profileImage anonymous role accountType specialization experience qualification rating ratingCount consultationMode")
       .populate("clinic_id", "clinic_name")
       .sort({ date: -1 })
       .lean();
@@ -829,7 +829,7 @@ export const updateDoctorAppointment = async (req, res) => {
     for (const field of ["diagnosis", "advice", "queue_status", "priority", "checked_in_at", "called_at", "emergency_reason"]) {
       if (req.body[field] !== undefined) appointment[field] = req.body[field];
     }
-    if (appointment.queue_status === 'waiting' && !appointment.checked_in_at) appointment.checked_in_at = new Date();
+    if (requestedQueueStatus === 'waiting' && !appointment.checked_in_at) appointment.checked_in_at = new Date();
     if (appointment.queue_status === 'called' && !appointment.called_at) appointment.called_at = new Date();
 
     if (appointment.status === "completed") {

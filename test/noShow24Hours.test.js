@@ -49,6 +49,38 @@ describe('24-hour no-show cancellation', () => {
   ]) it(`protects arrived/started/closed records ${JSON.stringify(changes)}`, () => {
     expect(shouldAutoCancelLateAppointment(booking(changes), null, deadline.getTime() + 1000)).to.equal(false);
   });
+  for (const source of ['online', 'walkin']) {
+    it(`${source}: cancels after 24 hours when reception marked a checked-in patient unavailable`, async () => {
+      const row = booking({ checked_in_at: start,
+        consultation_timing: { availability: { status: 'unavailable', updatedRole: 'receptionist', updatedAt: start.toISOString(), returnedAt: null } },
+        ...(source === 'walkin' ? { status: undefined, appointment_status: 'booked' } : {}) });
+      expect(shouldAutoCancelLateAppointment(row, null, deadline.getTime() - 1)).to.equal(false);
+      expect(shouldAutoCancelLateAppointment(row, null, deadline.getTime())).to.equal(true);
+      const update = sinon.stub(source === 'walkin' ? WalkinAppointment : Appointment, 'findOneAndUpdate').resolves(row);
+      sinon.stub(noShowCancellationEffects, 'finish').resolves();
+      expect(await cancelNoShowAfter24Hours(row, source, deadline)).to.equal(true);
+      expect(update.firstCall.args[0]).to.include({ checked_in_at: start,
+        'consultation_timing.availability.status': 'unavailable',
+        'consultation_timing.availability.updatedRole': 'receptionist',
+        'consultation_timing.availability.updatedAt': start.toISOString() });
+      update.resolves(null);
+      expect(await cancelNoShowAfter24Hours(row, source, deadline)).to.equal(false);
+    });
+  }
+  it('does not cancel a checked-in patient who returned or whose consultation started', () => {
+    for (const changes of [
+      { consultation_timing: { availability: { status: 'available', updatedRole: 'receptionist', returnedAt: start.toISOString() } } },
+      { consultation_started_at: start, consultation_timing: { availability: { status: 'unavailable', updatedRole: 'receptionist' } } },
+      { consultation_timing: { availability: { status: 'unavailable', updatedRole: 'doctor' } } },
+    ]) expect(shouldAutoCancelLateAppointment(booking({ checked_in_at: start, ...changes }), null, deadline.getTime())).to.equal(false);
+  });
+
+  it('handles legacy 12-hour appointment times and falls back to the scheduled date when needed', () => {
+    expect(getNoShowCancellationDeadline(booking({ appointment_time: '10:00 AM' })).getTime()).to.equal(deadline.getTime());
+    expect(getNoShowCancellationDeadline(booking({ appointment_time: 'invalid' })).getTime()).to.equal(deadline.getTime());
+    expect(shouldAutoCancelLateAppointment(booking({ appointment_time: '10:00 AM' }), null, deadline.getTime())).to.equal(true);
+  });
+
   it('does not shorten future bookings or extend the deadline with queue delays', () => {
     expect(shouldAutoCancelLateAppointment(booking(), null, start.getTime() - 1)).to.equal(false);
     expect(getNoShowCancellationDeadline(booking({ estimated_start_at: deadline })).getTime()).to.equal(deadline.getTime());

@@ -14,6 +14,26 @@ describe("Counsellor profile update certification validation", function () {
     sandbox.restore();
   });
 
+  it('allows Google onboarding details without an emergency contact', async () => {
+    sandbox.stub(User, 'findById').resolves({ _id: 'user123', role: 'user', authProvider: 'google' });
+    sandbox.stub(User, 'findOne').returns({ select: () => ({ lean: async () => null }) });
+    const update = sandbox.stub(User, 'findByIdAndUpdate').returns({ select: async () => ({ _id: 'user123', role: 'user', anonymous: 'Guest', phoneNumber: '9876543210' }) });
+    const res = { status: sinon.stub().returnsThis(), json: sinon.spy() };
+    await updateUserById({ params: { userId: 'user123' }, body: { anonymous: 'Guest', phoneNumber: '9876543210' }, files: {} }, res);
+    expect(res.status.calledWith(200)).to.equal(true);
+    expect(update.firstCall.args[1].$set.anonymous).to.equal('Guest');
+  });
+
+  it('requires a valid emergency contact when the profile form submits it', async () => {
+    sandbox.stub(User, 'findById').resolves({ _id: 'user123', role: 'user', authProvider: 'google' });
+    const update = sandbox.stub(User, 'findByIdAndUpdate');
+    const res = { status: sinon.stub().returnsThis(), json: sinon.spy() };
+    await updateUserById({ params: { userId: 'user123' }, body: { emergencyContact: JSON.stringify({ name: 'Contact', relation: 'Family', phone: '' }) }, files: {} }, res);
+    expect(res.status.calledWith(400)).to.equal(true);
+    expect(res.json.firstCall.args[0].field).to.equal('emergencyContact.phone');
+    expect(update.called).to.equal(false);
+  });
+
   it('preserves the clinic-recorded blood group when a patient submits a profile change', async () => {
     sandbox.stub(User, 'findById').resolves({ _id: 'user123', role: 'user', bloodGroup: 'O-' });
     const update = sandbox.stub(User, 'findByIdAndUpdate').returns({ select: async () => ({ _id: 'user123', role: 'user', fullName: 'Patient', bloodGroup: 'O-' }) });

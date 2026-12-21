@@ -3,6 +3,7 @@ import User from '../models/userModel.js';
 import Clinic from '../models/clinicModel.js';
 import { normalizeAppointmentLifecycle } from './appointmentLifecycle.js';
 import { enrichAppointmentGroups } from './appointmentDelayService.js';
+import { ensureWalkinRatingSchema } from './walkinRatingService.js';
 
 export const walkinPatientId = user => user?.role === 'user' ? user._id || user.id : undefined;
 
@@ -18,11 +19,12 @@ export function patientWalkinView(record, doctor, clinic) {
 }
 
 export async function getPatientWalkinAppointments(userId, dateFilter = {}, statusFilter = {}) {
+  await ensureWalkinRatingSchema();
   const rows = await WalkinAppointment.find({ patient_id: userId }).lean();
   const doctorIds = [...new Set(rows.map(row => row.doctor_id).filter(Boolean))];
   const clinicIds = [...new Set(rows.map(row => row.clinic_id).filter(Boolean))];
   const [doctors, clinics] = await Promise.all([
-    doctorIds.length ? User.find({ _id: { $in: doctorIds } }).select('fullName name profilePhoto role accountType specialization qualification').lean() : [],
+    doctorIds.length ? User.find({ _id: { $in: doctorIds } }).select('fullName name profilePhoto profileImage role accountType specialization qualification').lean() : [],
     clinicIds.length ? Clinic.find({ _id: { $in: clinicIds } }).select('clinic_name').lean() : [],
   ]);
   const doctorMap = new Map(doctors.map(row => [String(row._id), row]));

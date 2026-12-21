@@ -21,7 +21,7 @@ describe("User token status route", () => {
     today = indiaDateTime().date;
     own = { id: "my-booking", patient: "patient-1", counselor: "doctor-1", appointment_date: today, appointment_time: "11:00:00", token_number: 5, status: "pending" };
     token = jwt.sign({ userId: "patient-1", sessionId: "session-test-123", role: "user" }, process.env.ACCESS_SECRET);
-    sandbox.stub(Session, "findOne").resolves({ _id: "session-test-123", isActive: true });
+    sandbox.stub(Session, "findOne").resolves({ _id: "session-test-123", isActive: true, lastActivityAt: new Date() });
     sandbox.stub(Session, "updateOne").resolves({ modifiedCount: 1 });
     sandbox.stub(Appointment, "find").resolves([own]);
     sandbox.stub(Walkin, "find").resolves([]);

@@ -1,3 +1,4 @@
+import { isSessionExpired } from "../utils/sessionExpiry.js";
 import jwt from "jsonwebtoken";
 import User from "../models/userModel.js";
 import Session from "../models/sessionModel.js";
@@ -30,9 +31,10 @@ export const authenticateToken = async (req, res, next) => {
       isActive: true,
     });
 
-    if (!activeSession) {
+    if (!activeSession || isSessionExpired(activeSession)) {
       return res.status(401).json({
         error: "Session expired or logged out from another device",
+        code: "SESSION_EXPIRED",
       });
     }
 
@@ -113,7 +115,7 @@ export const authenticateSocket = async (socket, next) => {
       isActive: true,
     });
 
-    if (!activeSession) {
+    if (!activeSession || isSessionExpired(activeSession)) {
       const err = new Error("AUTH_SESSION_INACTIVE");
       err.data = { code: "AUTH_SESSION_INACTIVE" };
       return next(err);

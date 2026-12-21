@@ -49,7 +49,7 @@ import {
   setAppointmentEmergency,
 } from "../controllers/appointmentController.js";
 import { getMyTokenStatus } from "../controllers/tokenStatusController.js";
-import { submitDoctorRating, submitClinicRating, getDoctorRatingSummary } from "../controllers/doctorRatingController.js";
+import { submitDoctorRating, submitClinicRating, getDoctorRatingSummary, changeAppointmentRating } from "../controllers/doctorRatingController.js";
 import { requestPatientEmergency } from "../controllers/patientEmergencyController.js";
 import { cancelAppointmentManually } from '../controllers/manualAppointmentCancellationController.js';
 
@@ -70,6 +70,8 @@ router.get(['/doctor/ratings-summary', '/doctor-ratings-summary'], protect, allo
 router.patch('/:id/cancel', protect, allowRoles('user', 'receptionist'), cancelAppointmentManually);
 router.post('/:id/clinic-rating', protect, allowRoles('user'), submitClinicRating);
 router.post('/:id/doctor-rating', protect, allowRoles('user'), submitDoctorRating);
+router.patch('/:id/reviews/:type', protect, allowRoles('user'), changeAppointmentRating);
+router.delete('/:id/reviews/:type', protect, allowRoles('user'), changeAppointmentRating);
 
 // =====================================================
 // CREATE APPOINTMENT

@@ -25,6 +25,15 @@ const ownedClinic = async (doctorId, clinicId) => {
   if (!clinic) throw fail(404, 'Clinic not found for this doctor');
   return clinic;
 };
+const parseStaffDate = (value, label, allowFuture = true) => {
+  const text = typeof value === 'string' ? value.trim() : '';
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(text)) throw fail(400, `A valid ${label} is required`);
+  const date = new Date(`${text}T00:00:00.000Z`);
+  if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== text || (!allowFuture && text > new Date().toISOString().slice(0, 10))) {
+    throw fail(400, `A valid ${label} is required`);
+  }
+  return date;
+};
 export const addStaff = handle(async (req, res) => {
   const assignedDoctor = await scope(req);
   const b = req.body;
@@ -34,6 +43,10 @@ export const addStaff = handle(async (req, res) => {
   if (passwordError) throw fail(400, passwordError);
   const email = String(b.email || '').trim().toLowerCase();
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw fail(400, 'A valid email is required');
+  const dateOfBirth = parseStaffDate(b.date_of_birth ?? b.dateOfBirth, 'date of birth', false);
+  const hireDate = parseStaffDate(b.hire_date ?? b.hireDate, 'hire date');
+  const gender = String(b.gender || '').trim().toLowerCase();
+  if (!['male', 'female', 'other'].includes(gender)) throw fail(400, 'A valid gender is required');
   let phone;
   try {
     phone = normalizeStaffPhone(b.phoneNumber || b.phone_number || b.contact_number, b.phoneCountryCode || '+91', b.phoneCountry);
@@ -45,7 +58,7 @@ export const addStaff = handle(async (req, res) => {
   const clinic = b.clinic_id !== undefined ? await ownedClinic(assignedDoctor, b.clinic_id) : null;
   const user = await User.create({ ...details(b), fullName: b.fullName || b.full_name || b.name, email,
     phoneNumber, phoneCountryCode, password: await bcrypt.hash(b.password, 10),
-    role, assignedDoctor, ...(clinic ? { clinic_id: b.clinic_id.trim() } : {}),
+    role, assignedDoctor, dateOfBirth, gender, hireDate, ...(clinic ? { clinic_id: b.clinic_id.trim() } : {}),
     ...(req.file ? { profilePhoto: uploadedPhoto(req.file) } : {}),
     isActive: true, isEmailVerified: false, isPhoneVerified: false, profileCompleted: true });
   let emailSent = false;

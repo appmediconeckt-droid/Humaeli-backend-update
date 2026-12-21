@@ -72,7 +72,9 @@ export const saveAppointmentVitals = handle(async (req, res) => {
   if (!isActiveQueueAppointment(normalized)) throw fail(409, 'Vitals cannot be changed for a closed appointment');
   if (normalized.date !== todayIST()) throw fail(409, "Vitals can only be recorded for today's appointments");
   if (source === 'walkin') await ensureWalkinVitalsSchema();
-  const recorded = { ...vitals, recorded_at: new Date().toISOString(), recorded_by: actorId(req), recorded_role: req.clinicAccessUser.role };
+  let previous = row.vitals || {};
+  if (typeof previous === 'string') { try { previous = JSON.parse(previous); } catch { previous = {}; } }
+  const recorded = { ...previous, ...vitals, recorded_at: new Date().toISOString(), recorded_by: actorId(req), recorded_role: req.clinicAccessUser.role };
   const updated = await Model.updateOne({ ...scope,
     ...(row.status ? { status: row.status } : {}),
     ...(row.appointment_status ? { appointment_status: row.appointment_status } : {}),

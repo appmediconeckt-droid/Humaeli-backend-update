@@ -11,7 +11,7 @@ export const finishAppointmentCancellation = async (appointment, actorId = appoi
     recipientId: appointment.patient || appointment.patient_id, actorId, type: 'appointment',
     title: 'Appointment canceled',
     message: appointment.cancellation_reason === 'NO_SHOW_24_HOURS'
-      ? 'Your appointment was automatically canceled because no patient check-in was recorded within 24 hours.'
+      ? 'Your appointment was automatically canceled because the patient had not arrived or remained unavailable within the 24-hour arrival window.'
       : appointment.cancellation_reason === 'PATIENT_LATE'
       ? 'Patient did not arrive before the dynamically adjusted appointment deadline.'
       : 'Your appointment request has been canceled.',

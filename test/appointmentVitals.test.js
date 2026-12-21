@@ -92,6 +92,14 @@ describe('Appointment vitals', () => {
     expect(update.firstCall.args[1].$set.vitals).to.include({ recorded_by: 'doctor', recorded_role: 'doctor', pulse: 75 });
     expect(res.json.firstCall.args[0].success).to.equal(true);
   });
+  it('retains an existing blood group when a walk-in reading is partially updated', async () => {
+    req.body.source = 'walkin'; req.body.vitals = { pulse: 80 };
+    sandbox.stub(WalkinAppointment, 'findOne').resolves({ appointment_date: '2026-10-15', appointment_status: 'booked', vitals: { blood_group: 'AB+' } });
+    sandbox.stub(vitalsSchemaRepository, 'query').resolves([[{ Field: 'vitals' }]]);
+    const update = sandbox.stub(WalkinAppointment, 'updateOne').resolves({ matchedCount: 1 });
+    await saveAppointmentVitals(req, res);
+    expect(update.firstCall.args[1].$set.vitals).to.include({ blood_group: 'AB+', pulse: 80 });
+  });
   for (const row of [{ status: 'completed' }, { status: 'canceled' }, { status: 'confirmed', queue_status: 'completed' }, { status: 'confirmed', consultation_ended_at: '2026-10-15T10:00:00Z' }]) {
     it(`keeps closed visits read-only: ${JSON.stringify(row)}`, async () => {
       sandbox.stub(Appointment, 'findOne').resolves(row);

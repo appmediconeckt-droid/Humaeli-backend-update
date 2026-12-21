@@ -11,6 +11,11 @@ describe('Patient profile vitals', () => {
   it('includes staff-recorded blood group in patient readings', () => {
     expect(latestPatientVitals([{ ...old, vitals: { blood_group: 'AB-' } }], []).vitals.blood_group).to.equal('AB-');
   });
+  it('returns walk-in blood group and recorder role without exposing recorder identity', () => {
+    const latest = latestPatientVitals([], [{ _id: 'walkin', appointment_date: '2026-10-15', vitals: { blood_group: 'O+', recorded_role: 'doctor', recorded_by: 'private', recorded_at: '2026-10-15T10:00:00Z' } }]);
+    expect(latest.vitals).to.include({ blood_group: 'O+', recorded_role: 'doctor' });
+    expect(latest.vitals).not.to.have.property('recorded_by');
+  });
   it('keeps previous readings when a new appointment has no measurements', () => {
     expect(latestPatientVitals([old, { _id: 'new', appointment_date: '2026-10-15' }], []).appointmentId).to.equal('old');
   });

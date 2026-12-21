@@ -293,7 +293,7 @@ export const razorpayWebhook = async (req, res) => {
 
         const transaction = await Transaction.findOne({ razorpayOrderId: payment.order_id });
         if (!transaction) {
-            if (event === 'payment.captured') await recoverAppointmentPayment(payment.order_id);
+            if (event === 'payment.captured' || event === 'payment.failed') await recoverAppointmentPayment(payment.order_id);
             return res.status(200).json({ success: true });
         }
 

@@ -1,5 +1,6 @@
 import { summarizeAppointmentRatings } from '../services/doctorRatingService.js';
 import Appointment from '../models/appointmentModel.js';
+import { walkinRatingRows } from '../services/walkinRatingService.js';
 import { emitAvailabilityUpdated } from "../services/portalRealtimeService.js";
 import { clinicPhotoPath, serializeClinicPhoto } from '../services/clinicPhotoService.js';
 import { Clinic, Availability } from '../models/clinicModels.js';
@@ -51,7 +52,8 @@ export const createClinic = handle(async (req, res) => {
 export const getClinics = handle(async (req, res) => {
   const clinics = await Clinic.find(req.query.doctor_id ? { doctor_id: req.query.doctor_id } : {}).sort({ createdAt: -1 }).lean();
   const rated = clinics.length ? await Appointment.find({ clinic_id: { $in: clinics.map(row => row._id) }, clinicRating: { $exists: true } }).select('clinic_id patient clinicRating').lean() : [];
-  const summaries = summarizeAppointmentRatings(rated, 'clinic');
+  const walkins = clinics.length ? await walkinRatingRows({ clinic_id: { $in: clinics.map(row => row._id) }, clinicRating: { $exists: true } }) : [];
+  const summaries = summarizeAppointmentRatings([...rated, ...walkins], 'clinic');
   res.json({ success: true, clinics: clinics.map(row => {
     const summary = summaries.get(String(row._id));
     return { ...clinicRecord(row), rating: summary?.rating || 0, ratingCount: summary?.ratingCount || 0 };
@@ -61,7 +63,8 @@ export const getClinicById = handle(async (req, res) => {
   const clinic = await Clinic.findById(req.params.id).lean();
   if (!clinic) throw fail(404, 'Clinic not found');
   const rated = await Appointment.find({ clinic_id: clinic._id, clinicRating: { $exists: true } }).select('clinic_id patient clinicRating').lean();
-  const summary = summarizeAppointmentRatings(rated, 'clinic').get(String(clinic._id));
+  const walkins = await walkinRatingRows({ clinic_id: clinic._id, clinicRating: { $exists: true } });
+  const summary = summarizeAppointmentRatings([...rated, ...walkins], 'clinic').get(String(clinic._id));
   res.json({ success: true, clinic: { ...clinicRecord(clinic), rating: summary?.rating || 0, ratingCount: summary?.ratingCount || 0 } });
 });
 export const updateClinic = handle(async (req, res) => {

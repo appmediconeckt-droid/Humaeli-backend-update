@@ -1,3 +1,4 @@
+import { isSessionExpired } from "../utils/sessionExpiry.js";
 // middleware/refreshToken.js
 // NOTE: The primary refresh logic lives in authController.refreshAccessToken
 // (exposed as POST /auth/refresh-token).  This standalone helper is kept
@@ -27,8 +28,8 @@ export const refreshAccessToken = async (req, res) => {
     // Look up session by sessionId embedded in the token
     const session = await Session.findById(decoded.sessionId);
 
-    if (!session || !session.isActive) {
-      return res.status(401).json({ success: false, message: "Session expired or not found" });
+    if (!session || !session.isActive || isSessionExpired(session)) {
+      return res.status(401).json({ success: false, message: "Session expired or not found", code: "SESSION_EXPIRED" });
     }
 
     // Token rotation guard — reject if stored token doesn't match
@@ -47,7 +48,6 @@ export const refreshAccessToken = async (req, res) => {
 
     // Persist the new refresh token (rotation)
     session.refreshToken = newRefreshToken;
-    session.lastActivityAt = new Date();
     await session.save();
 
     setAuthCookies(res, newAccessToken, newRefreshToken);

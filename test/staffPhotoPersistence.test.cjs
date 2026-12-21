@@ -11,14 +11,14 @@ async function create(file) {
   const context = vm.createContext({
     console, bcrypt: { hash: async () => 'hashed-password' },
     User: { exists: async () => false, create: async data => { persisted = data; return { ...data, toJSON: () => ({ ...data, password: undefined }) }; } },
-    staffRoles: ['nurse'], getStrongPasswordError: () => null,
+    staffRoles: ['nurse'], getStrongPasswordError: () => null, normalizeStaffPhone: () => ({ phoneNumber: '9876543210', phoneCountryCode: '+91' }),
     doctorScope: async () => 'doctor-a', sendStaffWelcomeEmail: async () => {},
     clinicPhotoPath: photo => /^https?:/.test(photo.path) ? photo.path : '/uploads/profile-photos/staff.png',
     pick: (object, fields) => Object.fromEntries(fields.filter(key => object[key] !== undefined).map(key => [key, object[key]])),
     handle: callback => callback,
   });
   vm.runInContext(source, context);
-  await vm.runInContext('addStaff', context)({ body: { role: 'nurse', fullName: 'Staff', email: 'staff@example.test', phoneNumber: '9876543210', password: 'Temp@12345' }, file },
+  await vm.runInContext('addStaff', context)({ body: { role: 'nurse', fullName: 'Staff', email: 'staff@example.test', phoneNumber: '9876543210', password: 'Temp@12345', date_of_birth: '1995-05-10', gender: 'female', hire_date: '2025-01-15' }, file },
     { status() { return this; }, json(data) { body = data; } });
   return { persisted, body };
 }

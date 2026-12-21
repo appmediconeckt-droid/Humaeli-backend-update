@@ -1,8 +1,26 @@
 import User from '../models/User.js';
+import { Clinic } from '../../models/clinicModels.js';
 import { staffRoles } from '../../utils/clinicAccess.js';
 import Session from '../../models/sessionModel.js';
 import mongoose from 'mongoose';
 import AuditLog from '../models/AuditLog.js';
+
+const clinicsFor = async (doctorIds, staff) => {
+  const clinicIds = [...new Set(staff.map(member => member.clinic_id).filter(Boolean).map(String))];
+  const filters = [];
+  if (doctorIds.length) filters.push({ doctor_id: { $in: doctorIds } });
+  if (clinicIds.length) filters.push({ _id: { $in: clinicIds } });
+  const clinics = filters.length ? await Clinic.find({ $or: filters }).select('_id doctor_id clinic_name').lean() : [];
+  const byId = new Map(clinics.map(clinic => [String(clinic._id), clinic]));
+  const byDoctor = new Map();
+  for (const clinic of clinics) {
+    const id = String(clinic.doctor_id);
+    if (!byDoctor.has(id)) byDoctor.set(id, []);
+    byDoctor.get(id).push({ _id: clinic._id, name: clinic.clinic_name });
+  }
+  return { byId, byDoctor };
+};
+const withClinic = (member, byId) => ({ ...member, clinicName: byId.get(String(member.clinic_id))?.clinic_name || null });
 
 const logAccountAction = async (req, user, type, action, changes) => {
   try {
@@ -49,7 +67,7 @@ export const getDoctorStaff = async (req, res) => {
     if (type === 'staff') {
       const staffFilter = { role: { $in: staffRoles }, ...searchFilter };
       const [staff, total] = await Promise.all([
-        User.find(staffFilter).select('fullName email phoneNumber phoneCountryCode role assignedDoctor clinic_id staffId isActive createdAt')
+        User.find(staffFilter).select('fullName email phoneNumber phoneCountryCode role assignedDoctor clinic_id staffId isActive createdAt profilePhoto')
           .sort({ createdAt: -1, _id: -1 }).skip((page - 1) * limit).limit(limit).lean(),
         User.countDocuments(staffFilter),
       ]);
@@ -57,28 +75,30 @@ export const getDoctorStaff = async (req, res) => {
       const doctors = doctorIds.length ? await User.find({ _id: { $in: doctorIds }, role: 'doctor' })
         .select('fullName email phoneNumber role isActive').lean() : [];
       const doctorsById = new Map(doctors.map(doctor => [String(doctor._id), doctor]));
+      const { byId } = await clinicsFor([], staff);
       return res.json({
         success: true,
-        data: staff.map(member => ({ ...member, doctor: doctorsById.get(String(member.assignedDoctor)) || null })),
+        data: staff.map(member => ({ ...withClinic(member, byId), doctor: doctorsById.get(String(member.assignedDoctor)) || null })),
         pagination: { page, limit, total, totalPages: Math.ceil(total / limit) },
       });
     }
     const filter = { role: 'doctor', ...searchFilter };
     const [doctors, total] = await Promise.all([
-      User.find(filter).select('fullName email phoneNumber phoneCountryCode role accountType qualification specialization isActive createdAt')
+      User.find(filter).select('fullName email phoneNumber phoneCountryCode role accountType qualification specialization isActive createdAt profilePhoto')
         .sort({ createdAt: -1, _id: -1 }).skip((page - 1) * limit).limit(limit).lean(),
       User.countDocuments(filter),
     ]);
     const staff = doctors.length ? await User.find({
       assignedDoctor: { $in: doctors.map(doctor => doctor._id) },
       role: { $in: staffRoles },
-    }).select('fullName email phoneNumber phoneCountryCode role assignedDoctor clinic_id staffId isActive createdAt')
+    }).select('fullName email phoneNumber phoneCountryCode role assignedDoctor clinic_id staffId isActive createdAt profilePhoto')
       .sort({ createdAt: -1, _id: -1 }).lean() : [];
+    const { byId, byDoctor } = await clinicsFor(doctors.map(doctor => doctor._id), staff);
     const grouped = new Map(doctors.map(doctor => [String(doctor._id), []]));
-    for (const member of staff) grouped.get(String(member.assignedDoctor))?.push(member);
+    for (const member of staff) grouped.get(String(member.assignedDoctor))?.push(withClinic(member, byId));
     return res.json({
       success: true,
-      data: doctors.map(doctor => ({ ...doctor, staff: grouped.get(String(doctor._id)), staffCount: grouped.get(String(doctor._id)).length })),
+      data: doctors.map(doctor => ({ ...doctor, clinics: byDoctor.get(String(doctor._id)) || [], staff: grouped.get(String(doctor._id)), staffCount: grouped.get(String(doctor._id)).length })),
       pagination: { page, limit, total, totalPages: Math.ceil(total / limit) },
     });
   } catch (error) {

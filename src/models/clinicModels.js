@@ -45,6 +45,8 @@ export const WalkinAppointment = model('WalkinAppointment', 'walkin_appointments
   follow_up_date: Date,
   follow_up_synced: { type: Boolean, default: false },
   follow_up_id: ref('FollowUp', false), is_follow_up: { type: Boolean, default: false },
+  doctorRating: mongoose.Schema.Types.Mixed, clinicRating: mongoose.Schema.Types.Mixed,
+  vitals: mongoose.Schema.Types.Mixed,
 });
 export const FollowUp = model('FollowUp', 'follow_ups', {
   doctor_id: ref(), patient_id: ref('User', false), appointment_id: ref('Appointment', false),

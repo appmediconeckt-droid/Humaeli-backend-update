@@ -1,3 +1,4 @@
+import { isSessionExpired } from "../utils/sessionExpiry.js";
 // middleware/authMiddleware.js
 import jwt from "jsonwebtoken";
 import User from "../models/userModel.js";
@@ -5,6 +6,15 @@ import { markUserOnlineAndNotify } from "../services/onlinePresenceService.js";
 import Session from "../models/sessionModel.js";
 import { generateAccessToken, generateRefreshToken } from "../utils/token.js";
 import { setAuthCookies } from "../utils/authCookies.js";
+
+const recordUserActivity = async (req, session) => {
+  if (req.get('x-user-activity') === '1' && req.get('x-background-request') !== '1') {
+    await Session.updateOne(
+      { _id: session._id, isActive: true },
+      { $set: { lastActivityAt: new Date() } },
+    );
+  }
+};
 
 // ────────────────────────────────────────────────────────────────────────────
 // Helper: attempt silent token refresh and continue the request
@@ -25,7 +35,7 @@ const tryRefreshAndContinue = async (req, res, next, incomingRefreshToken) => {
 
     // 2. Find the session
     const session = await Session.findById(decoded.sessionId);
-    if (!session || !session.isActive) {
+    if (!session || !session.isActive || isSessionExpired(session)) {
       return res.status(401).json({
         success: false,
         error: "Session expired. Please log in again.",
@@ -52,6 +62,8 @@ const tryRefreshAndContinue = async (req, res, next, incomingRefreshToken) => {
       });
     }
 
+    await recordUserActivity(req, session);
+
     if (!user.isOnline || user.lastSeen) {
       await markUserOnlineAndNotify(user._id);
       user.isOnline = true;
@@ -64,7 +76,6 @@ const tryRefreshAndContinue = async (req, res, next, incomingRefreshToken) => {
 
     // 6. Persist new refresh token
     session.refreshToken = newRefreshToken;
-    session.lastActivityAt = new Date();
     await session.save();
 
     setAuthCookies(res, newAccessToken, newRefreshToken);
@@ -155,19 +166,13 @@ export const authMiddleware = async (req, res, next) => {
       isActive: true,
     });
 
-    if (!session) {
+    if (!session || isSessionExpired(session)) {
       return res.status(401).json({
         success: false,
         error: "Session expired or logged out from another device.",
         code: "SESSION_EXPIRED",
       });
     }
-
-    // Successful authenticated requests also count as browser activity.
-    await Session.updateOne(
-      { _id: session._id, isActive: true },
-      { $set: { lastActivityAt: new Date() } },
-    );
 
     // ── 4. Load user ──
     const user = await User.findById(decoded.userId || decoded._id);
@@ -185,6 +190,8 @@ export const authMiddleware = async (req, res, next) => {
         code: "ACCOUNT_DEACTIVATED",
       });
     }
+
+    await recordUserActivity(req, session);
 
     // ── 5. Attach user to request ──
     if (!user.isOnline || user.lastSeen) {

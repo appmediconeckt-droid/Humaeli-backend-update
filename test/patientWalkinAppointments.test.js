@@ -27,10 +27,11 @@ describe('Patient walk-in appointments', () => {
     const doctor = { _id: 'doctor1', fullName: 'Doctor One', role: 'doctor' };
     const row = patientWalkinView({ _id: 'visit1', patient_id: 'patient1', doctor_id: 'doctor1',
       clinic_id: 'clinic1', appointment_date: '2026-11-14', appointment_time: '10:30:00',
-      appointment_status: 'booked', token_number: 7 }, doctor, { clinic_name: 'Clinic One' });
+      appointment_status: 'booked', token_number: 7, vitals: { blood_group: 'O+', pulse: 72 } }, doctor, { clinic_name: 'Clinic One' });
     expect(row).to.include({ _id: 'visit1', appointment_type: 'walkin', patient: 'patient1',
       status: 'confirmed', consultationMode: 'Walk-in', clinic_name: 'Clinic One', token_number: 7 });
     expect(row.counselor).to.deep.equal(doctor);
+    expect(row.vitals).to.deep.equal({ blood_group: 'O+', pulse: 72 });
     expect(new Date(row.date).toISOString()).to.equal('2026-11-14T05:00:00.000Z');
   });
 

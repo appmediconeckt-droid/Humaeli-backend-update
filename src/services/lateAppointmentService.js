@@ -12,9 +12,10 @@ const activeStatuses = ['pending', 'confirmed', 'booked', 'accepted', 'skipped']
 export const shouldAutoCancelLateAppointment = (appointment, _state, now = Date.now()) => {
   if (normalizeAppointmentLifecycle(appointment, appointment.appointment_status ? 'walkin' : 'online').status === 'completed') return false;
   const own = normalizeQueueAppointment(appointment);
+  const receptionistUnavailable = own.availability.status === 'unavailable' && own.availability.updatedRole === 'receptionist';
   if (!activeStatuses.includes(own.status) ||
       !['booked', 'waiting', 'called', 'skipped', 'no_show', 'pending', 'confirmed', 'accepted'].includes(own.queueStatus) ||
-      own.patientArrivalTime || own.timing.startedAt || own.timing.endedAt ||
+      (own.patientArrivalTime && !receptionistUnavailable) || own.timing.startedAt || own.timing.endedAt ||
       own.availability.status === 'available' || own.availability.returnedAt) return false;
   const deadline = getNoShowCancellationDeadline(appointment);
   return Boolean(deadline && Number(now) >= deadline.getTime());
@@ -27,13 +28,17 @@ export const cancelNoShowAfter24Hours = async (appointment, source, now) => {
   const walkin = source === 'walkin';
   const Model = walkin ? WalkinAppointment : Appointment;
   const statusField = walkin ? 'appointment_status' : 'status';
+  const own = normalizeQueueAppointment(appointment);
+  const receptionistUnavailable = own.availability.status === 'unavailable' && own.availability.updatedRole === 'receptionist';
   // Guard the snapshot and arrival/start fields so check-in and concurrent workers win safely.
   const filter = { _id: appointment._id || appointment.id,
     [statusField]: appointment[statusField], queue_status: appointment.queue_status,
-    checked_in_at: null, consultation_started_at: null, consultation_ended_at: null,
+    checked_in_at: receptionistUnavailable ? (appointment.checked_in_at || null) : null, consultation_started_at: null, consultation_ended_at: null,
     'consultation_timing.startedAt': null, 'consultation_timing.started_at': null,
     'consultation_timing.endedAt': null, 'consultation_timing.ended_at': null,
-    'consultation_timing.availability.status': { $ne: 'available' },
+    'consultation_timing.availability.status': receptionistUnavailable ? 'unavailable' : { $ne: 'available' },
+    ...(receptionistUnavailable ? { 'consultation_timing.availability.updatedRole': 'receptionist',
+      'consultation_timing.availability.updatedAt': own.availability.updatedAt || null } : {}),
     'consultation_timing.availability.returnedAt': null,
     ...(appointment.updatedAt ? { updatedAt: appointment.updatedAt } : {}),
     ...(appointment.updated_at ? { updated_at: appointment.updated_at } : {}),

@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { getPool } from '../config/mysql.js';
 import Appointment from '../models/appointmentModel.js';
+import { walkinRatingRows } from './walkinRatingService.js';
 
 export const doctorRatingRepository = { connection: () => getPool().getConnection() };
 
@@ -26,7 +27,7 @@ export function summarizeAppointmentRatings(rows, type = 'doctor', { includeRevi
   // Keep the first submitted rating for legacy users who rated multiple visits.
   for (const row of [...rows].sort((a, b) => new Date(a[field]?.submittedAt || 0) - new Date(b[field]?.submittedAt || 0))) {
     const value = row[field];
-    if (!Number.isInteger(value?.stars) || value.stars < 1 || value.stars > 5) continue;
+    if (value?.hidden || !Number.isInteger(value?.stars) || value.stars < 1 || value.stars > 5) continue;
     const id = String(row[target]?._id || row[target]);
     const key = `${id}:${row.patient?._id || row.patient || row._id}`;
     if (seen.has(key)) continue;
@@ -47,7 +48,8 @@ export async function doctorRatingSummaries(ids) {
   if (!ids.length) return new Map();
   const rows = await Appointment.find({ counselor: { $in: ids }, doctorRating: { $exists: true } })
     .select('counselor patient doctorRating').lean();
-  return summarizeAppointmentRatings(rows);
+  const walkins = await walkinRatingRows({ doctor_id: { $in: ids }, doctorRating: { $exists: true } });
+  return summarizeAppointmentRatings([...rows, ...walkins]);
 }
 
 export async function attachDoctorRatings(profiles) {

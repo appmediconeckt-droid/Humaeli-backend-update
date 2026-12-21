@@ -221,6 +221,13 @@ export const getNotifications = async (req, res) => {
     const page = Math.max(1, parseInt(req.query?.page, 10) || 1);
     const limit = Math.min(100, Math.max(1, parseInt(req.query?.limit, 10) || 20));
     const query = { recipientId, type: { $in: visibleNotificationTypes } };
+    if (req.query?.type) {
+      if (!visibleNotificationTypes.includes(req.query.type)) {
+        return res.status(400).json({ success: false, message: 'Invalid notification type' });
+      }
+      query.type = req.query.type;
+    }
+    if (req.query?.unread === 'true') query.isRead = false;
 
     const [notifications, total, unreadCount] = await Promise.all([
       Notification.find(query)

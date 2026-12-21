@@ -21,6 +21,22 @@ describe("Doctor Next appointment queue", () => {
     expect(record.consultation_started_at == null).to.equal(true);
     expect(record.consultation_timing.availability).to.include({ status: 'unavailable', returnedAt: null });
   });
+  it("does not create a check-in when an unrelated update leaves the queue waiting", async () => {
+    const record = { counselor: "doctor-1", status: "pending", queue_status: "waiting", save: sinon.stub().resolves(), toJSON() { return { status: this.status, queue_status: this.queue_status }; } };
+    sinon.stub(Appointment, "findById").resolves(record);
+    const res = response();
+    await updateDoctorAppointment({ user: { _id: "doctor-1" }, params: { id: "appt-1" }, body: { advice: "Updated advice" } }, res);
+    expect(res.statusCode).to.equal(200);
+    expect(record.checked_in_at).to.equal(undefined);
+  });
+  it("records a check-in when waiting is explicitly requested", async () => {
+    const record = { counselor: "doctor-1", status: "pending", queue_status: "booked", save: sinon.stub().resolves(), toJSON() { return { status: this.status, queue_status: this.queue_status }; } };
+    sinon.stub(Appointment, "findById").resolves(record);
+    const res = response();
+    await updateDoctorAppointment({ user: { _id: "doctor-1" }, params: { id: "appt-1" }, body: { queue_status: "waiting" } }, res);
+    expect(res.statusCode).to.equal(200);
+    expect(record.checked_in_at).to.be.instanceOf(Date);
+  });
   it("rejects moving a started online consultation to Next", async () => {
     const record = { counselor: "doctor-1", status: "confirmed", consultation_started_at: new Date(), save: sinon.spy() };
     sinon.stub(Appointment, "findById").resolves(record);

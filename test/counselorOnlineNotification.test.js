@@ -11,6 +11,7 @@ const { default: NotificationToken } = await import('../src/models/NotificationT
 const { markUserOnlineAndNotify } = await import('../src/services/onlinePresenceService.js');
 const { notifyCounselorSubscribersOnline } = await import('../src/services/counselorOnlineNotificationService.js');
 const { subscribeToCounselorOnline, unsubscribeFromCounselorOnline, getNotifications } = await import('../src/controllers/notificationController.js');
+const { createNotificationSafely } = await import('../src/services/notificationService.js');
 
 describe('counselor online bell notifications', () => {
   let sandbox, send, subscriptions, created;
@@ -28,6 +29,16 @@ describe('counselor online bell notifications', () => {
     created = sandbox.stub(Notification, 'create').callsFake(async (value) => ({ _id: 'notification-id', toObject: () => value }));
   });
   afterEach(() => sandbox.restore());
+
+  it('never sends chat message text in the notification body or data', async () => {
+    await createNotificationSafely({ recipientId: 'new-user', type: 'message', title: 'Doctor', message: 'private medical text', data: { type: 'CHAT_MESSAGE', chatId: 'chat', message: 'private medical text', content: 'private medical text', body: 'private medical text' } });
+    expect(send.callCount).to.equal(2);
+    for (const call of send.getCalls()) {
+      expect(call.args[0].notification).to.deep.equal({ title: 'Doctor', body: 'New message' });
+      expect(JSON.stringify(call.args[0].data)).not.to.include('private medical text');
+      expect(call.args[0].data.body).to.equal('New message');
+    }
+  });
 
   it('notifies every subscriber without requiring an existing chat and preserves push event type', async () => {
     await notifyCounselorSubscribersOnline('counselor');
@@ -141,5 +152,21 @@ describe('counselor online bell notifications', () => {
     await getNotifications({ userId: 'new-user', query: { limit: '1000' } }, res);
     expect(find.firstCall.args[0].recipientId).to.equal('new-user');
     expect(res.json.firstCall.args[0].pagination.limit).to.equal(100);
+  });
+
+  it('filters notification categories and unread items before pagination', async () => {
+    const find = sandbox.stub(Notification, 'find').returns({ sort: () => ({ skip: () => ({ limit: () => ({ lean: async () => [] }) }) }) });
+    const count = sandbox.stub(Notification, 'countDocuments').resolves(0);
+    const res = { status: sinon.stub().returnsThis(), json: sinon.spy() };
+    for (const type of ['appointment', 'message', 'call']) {
+      await getNotifications({ userId: 'new-user', query: { type } }, res);
+      expect(find.lastCall.args[0]).to.deep.equal({ recipientId: 'new-user', type });
+      expect(count.getCall(count.callCount - 2).args[0]).to.deep.equal({ recipientId: 'new-user', type });
+    }
+    await getNotifications({ userId: 'new-user', query: { unread: 'true' } }, res);
+    expect(find.lastCall.args[0]).to.include({ recipientId: 'new-user', isRead: false });
+    expect(count.lastCall.args[0]).to.deep.equal({ recipientId: 'new-user', isRead: false });
+    await getNotifications({ userId: 'new-user', query: { type: 'invalid' } }, res);
+    expect(res.status.lastCall.args[0]).to.equal(400);
   });
 });

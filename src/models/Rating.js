@@ -30,6 +30,7 @@ const ratingSchema = new mongoose.Schema(
       min: 1,
       max: 5,
     },
+    hidden: { type: Boolean, default: false },
     comment: {
       type: String,
       default: "",

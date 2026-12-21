@@ -1,6 +1,7 @@
 import express from "express";
 import { getNearbyProfessionals } from '../controllers/nearbyProfessionalsController.js';
 import { getMyVitals } from '../controllers/patientVitalsController.js';
+import { getPatientDashboard } from '../controllers/patientDashboardController.js';
 import {
   loginUser,
   deleteUser,
@@ -63,6 +64,7 @@ import {
 export const authRoutes = express.Router();
 authRoutes.post('/nearby-professionals', authMiddleware, getNearbyProfessionals);
 authRoutes.get('/me/vitals', authMiddleware, authorizeRoles('user'), getMyVitals);
+authRoutes.get('/me/dashboard', authMiddleware, authorizeRoles('user'), getPatientDashboard);
 
 // OTP & REGISTRATION FLOW
 authRoutes.post("/send-email-otp", sendEmailOTP);

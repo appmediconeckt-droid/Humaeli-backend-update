@@ -53,11 +53,12 @@ describe('Recover appointment visibility after a lost payment callback', () => {
       const booking = sinon.stub(Appointment, 'updateOne').resolves({ matchedCount: 1, modifiedCount: 0 });
       await recoverPatientPaymentDrafts('patient');
       expect(find.firstCall.args[0]).to.deep.equal({ patient: 'patient', status: 'awaiting_payment' });
-      expect(booking.called).to.equal(status === 'captured');
+      expect(booking.called).to.equal(status === 'captured' || status === 'failed');
       expect(ledger.called).to.equal(status === 'captured');
       if (status === 'captured') expect(booking.firstCall.args[1].$set).to.include({
         payment_status: 'paid', status: 'pending', queue_status: 'booked', payment_reference: 'pay_verified',
       });
+      if (status === 'failed') expect(booking.firstCall.args[1].$set).to.include({ payment_status: 'failed', payment_method: 'upi' });
     });
   }
 });

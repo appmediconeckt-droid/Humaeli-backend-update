@@ -539,6 +539,11 @@ export const getMyPrescriptions = async (req, res) => {
     const patientProfile = appointments.length ? await User.findById(req.user._id).lean() : null;
     const appointmentRecords = appointments.map((appointment) => ({
       ...appointmentToPrescriptionResponse(appointment, doctorsById.get(idValue(appointment.counselor)), clinicsById.get(idValue(appointment.clinic_id))),
+      ...(followUpsByAppointment.get(recordId(appointment))?.length ? {
+        followUpRequired: true,
+        followUpDate: followUpsByAppointment.get(recordId(appointment))[0].date,
+        followUps: followUpsByAppointment.get(recordId(appointment)),
+      } : {}),
       patient: {
         id: req.user._id,
         name: patientProfile?.name || patientProfile?.fullName || patientProfile?.full_name || "Patient",

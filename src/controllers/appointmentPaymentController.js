@@ -41,6 +41,7 @@ export const createAppointmentPaymentOrder = handle(async (req, res) => {
       if (existing.method !== req.body.method) throw fail(409, 'Retry using the payment method selected for this reserved appointment.');
       if (existing.method === 'upi') await requireGatewayUpi();
       await reclaimReleasedPaymentSlot(existing);
+      await Appointment.updateOne({ _id: appointment._id, patient: actorId(req), payment_status: { $ne: 'paid' } }, { $set: { payment_method: existing.method, payment_status: 'pending' } });
       return orderResponse(existing);
     }
     const provider = await User.findById(appointment.counselor);
@@ -64,6 +65,7 @@ export const createAppointmentPaymentOrder = handle(async (req, res) => {
     }
     const order = await appointmentGateway.orders.create({ amount, currency, receipt: `appt_${String(appointment._id)}`, notes: { appointmentId: String(appointment._id) } });
     const record = await AppointmentPayment.create({ appointmentId: appointment._id, userId: actorId(req), providerId: provider._id, orderId: order.id, amount, currency, method, mode: paymentRecordMode(), gatewayKeyId: process.env.RAZORPAY_KEY_ID, ...commissionSnapshot(amount) });
+    await Appointment.updateOne({ _id: appointment._id, patient: actorId(req), payment_status: { $ne: 'paid' } }, { $set: { payment_method: method, payment_status: 'pending' } });
     return orderResponse(record);
   });
   res.json(result);
