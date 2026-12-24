@@ -299,6 +299,8 @@ import adminRevenueRoutes from "./admin/routes/revenueRoutes.js";
 import adminPayoutRoutes from "./admin/routes/payoutRoutes.js";
 import adminLocationRoutes from "./admin/routes/locationRoutes.js";
 import adminSettingsRoutes from "./admin/routes/settingsRoutes.js";
+import festivalThemeRoutes from "./routes/festivalThemeRoutes.js";
+import feedbackRoutes from "./routes/feedbackRoutes.js";
 import adminNotificationRoutes from "./admin/routes/notificationRoutes.js";
 import adminReviewRoutes from "./admin/routes/reviewRoutes.js";
 import adminPaymentRoutes from "./admin/routes/paymentRoutes.js";
@@ -384,6 +386,7 @@ app.use(cookieParser());
 // 3. Static files
 // ---------------------------
 
+app.use('/api/festival-assets', express.static(path.join(__dirname, 'public', 'festival-assets'), { fallthrough: false, maxAge: '5m' }));
 app.use("/uploads", express.static(path.join(__dirname, "../uploads"), {
   setHeaders: (res, filePath) => {
     if (/\.(?:jpe?g|png|webp)$/i.test(filePath)) res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
@@ -524,6 +527,8 @@ app.use("/api/admin/revenue", adminRevenueRoutes);
 app.use("/api/admin/payouts", adminPayoutRoutes);
 app.use("/api/admin/location", adminLocationRoutes);
 app.use("/api/admin/settings", adminSettingsRoutes);
+app.use("/api/festival-themes", festivalThemeRoutes);
+app.use("/api/feedback", feedbackRoutes);
 app.use("/api/admin/notifications", adminNotificationRoutes);
 app.use("/api/admin/reviews", adminReviewRoutes);
 app.use("/api/admin/payments", adminPaymentRoutes);

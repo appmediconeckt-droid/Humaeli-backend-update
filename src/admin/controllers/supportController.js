@@ -1,6 +1,20 @@
 import crypto from "node:crypto";
 import SupportTicket from "../models/SupportTicket.js";
 import User from "../models/User.js";
+import cloudinary from '../../config/cloudinary.js';
+import { Readable } from 'node:stream';
+
+const safeTicket = ticket => {
+  const result = ticket?.toObject ? ticket.toObject() : { ...ticket };
+  if (result.feedback) {
+    result.feedback = { ...result.feedback };
+    delete result.feedback.submitterId;
+    if (result.feedback.attachment) {
+      result.feedback.attachment = { name: result.feedback.attachment.name, mime: result.feedback.attachment.mime, available: Boolean(result.feedback.attachment.publicId) };
+    }
+  }
+  return result;
+};
 
 const escapeHtml = (value = "") => String(value)
   .replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")
@@ -52,6 +66,7 @@ export const incomingSupportEmail = async (req, res) => {
 
     const ticketMatch = subject.match(/\[Ticket\s*#([^\]]+)\]/i);
     let ticket = ticketMatch ? await SupportTicket.findOne({ ticketNumber: ticketMatch[1] }) : null;
+    if (ticket?.feedback?.requestType) return res.status(400).json({ success: false, message: 'Anonymous feedback does not accept email replies.' });
     const user = await User.findOne({ email }).select("_id fullName").lean();
 
     if (!ticket) {
@@ -95,7 +110,7 @@ export const getSupportTickets = async (req, res) => {
       SupportTicket.find(filter).select("-messages.body").sort({ lastMessageAt: -1 }).skip((safePage - 1) * safeLimit).limit(safeLimit).lean(),
       SupportTicket.countDocuments(filter)
     ]);
-    res.json({ success: true, data: tickets, pagination: { total, page: safePage, limit: safeLimit, pages: Math.ceil(total / safeLimit) } });
+    res.json({ success: true, data: tickets.map(safeTicket), pagination: { total, page: safePage, limit: safeLimit, pages: Math.ceil(total / safeLimit) } });
   } catch (err) { res.status(500).json({ success: false, message: err.message }); }
 };
 
@@ -103,7 +118,7 @@ export const getSupportTicket = async (req, res) => {
   try {
     const ticket = await SupportTicket.findByIdAndUpdate(req.params.id, { unreadByAdmin: false }, { returnDocument: 'after' }).populate("userId", "fullName email phone");
     if (!ticket) return res.status(404).json({ success: false, message: "Ticket not found" });
-    res.json({ success: true, data: ticket });
+    res.json({ success: true, data: safeTicket(ticket) });
   } catch (err) { res.status(500).json({ success: false, message: err.message }); }
 };
 
@@ -117,7 +132,7 @@ export const updateSupportTicket = async (req, res) => {
     if (req.body.priority) update.priority = req.body.priority.toUpperCase();
     const ticket = await SupportTicket.findByIdAndUpdate(req.params.id, update, { returnDocument: 'after', runValidators: true });
     if (!ticket) return res.status(404).json({ success: false, message: "Ticket not found" });
-    res.json({ success: true, data: ticket });
+    res.json({ success: true, data: safeTicket(ticket) });
   } catch (err) { res.status(400).json({ success: false, message: err.message }); }
 };
 
@@ -127,6 +142,7 @@ export const replyToSupportTicket = async (req, res) => {
     if (!body) return res.status(400).json({ success: false, message: "Reply message is required" });
     const ticket = await SupportTicket.findById(req.params.id);
     if (!ticket) return res.status(404).json({ success: false, message: "Ticket not found" });
+    if (ticket.feedback?.requestType) return res.status(400).json({ success: false, message: 'Anonymous feedback does not support email replies.' });
     const delivery = await sendSupportEmail({ to: ticket.requesterEmail, subject: ticket.subject, body, ticketNumber: ticket.ticketNumber });
     ticket.messages.push({ direction: "OUTBOUND", from: process.env.EMAIL_FROM, to: ticket.requesterEmail, body, externalMessageId: delivery.messageId, sentBy: req.user?.email || "Admin" });
     ticket.status = req.body.status?.toUpperCase() || "PENDING";
@@ -135,6 +151,20 @@ export const replyToSupportTicket = async (req, res) => {
     await ticket.save();
     res.json({ success: true, message: "Reply sent", data: ticket });
   } catch (err) { res.status(err.statusCode || 500).json({ success: false, message: err.message }); }
+};
+
+export const downloadFeedbackAttachment = async (req, res) => {
+  try {
+    const ticket = await SupportTicket.findById(req.params.id);
+    const attachment = ticket?.feedback?.attachment;
+    if (!ticket?.feedback?.requestType || !attachment?.publicId || !['image', 'video', 'raw'].includes(attachment.resourceType)) return res.status(404).json({ success: false, message: 'Attachment not found' });
+    const format = { 'image/png': 'png', 'image/jpeg': 'jpg', 'video/mp4': 'mp4' }[attachment.mime];
+    const url = cloudinary.url(attachment.publicId, { resource_type: attachment.resourceType, type: 'authenticated', sign_url: true, secure: true, ...(format ? { format } : {}) });
+    const response = await fetch(url, { signal: AbortSignal.timeout(30000) });
+    if (!response.ok || !response.body) return res.status(502).json({ success: false, message: 'Attachment is unavailable' });
+    res.set({ 'Content-Type': attachment.mime || 'application/octet-stream', 'Content-Disposition': `attachment; filename="${attachment.name}"`, 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' });
+    Readable.fromWeb(response.body).on('error', () => res.destroy()).pipe(res);
+  } catch (err) { if (!res.headersSent) res.status(502).json({ success: false, message: 'Attachment is unavailable' }); }
 };
 
 export const getSupportStats = async (req, res) => {

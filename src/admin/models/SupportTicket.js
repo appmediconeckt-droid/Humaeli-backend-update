@@ -24,6 +24,18 @@ const supportTicketSchema = new mongoose.Schema({
   lastMessageAt: { type: Date, default: Date.now, index: true },
   resolvedAt: { type: Date, default: null },
   assignedTo: { type: String, default: "" }
+  , feedback: {
+    submitterId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+    requestType: { type: String, default: '' },
+    module: { type: String, default: '' },
+    role: { type: String, default: '' },
+    platform: { type: String, default: '' },
+    appVersion: { type: String, default: '' },
+    buildNumber: { type: String, default: '' },
+    deviceModel: { type: String, default: '' },
+    osVersion: { type: String, default: '' },
+    attachment: { publicId: { type: String, default: '' }, resourceType: { type: String, default: '' }, name: { type: String, default: '' }, mime: { type: String, default: '' } }
+  }
   ,
   callDispute: {
     callId: { type: String, default: "" },

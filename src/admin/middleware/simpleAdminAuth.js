@@ -26,7 +26,7 @@ export const verifyAdminToken = async (req, res, next) => {
       req.user = { email: admin.email, id: String(admin._id), fullName: admin.fullName, role: "admin" };
     } else {
       if (!process.env.ADMIN_EMAIL || decoded.email !== process.env.ADMIN_EMAIL) throw new Error("Invalid admin identity");
-      req.user = { email: decoded.email, id: null, role: "admin" };
+      req.user = { email: decoded.email, id: null, role: "superadmin" };
     }
     next();
   } catch (err) {

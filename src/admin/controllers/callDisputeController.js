@@ -16,6 +16,11 @@ const getCallDispute = async ({ ticketId, callId }) => {
     error.statusCode = 404;
     throw error;
   }
+  if (ticket.feedback?.requestType) {
+    const error = new Error('Anonymous feedback cannot be used for a call dispute');
+    error.statusCode = 400;
+    throw error;
+  }
 
   const normalizedCallId = String(callId || ticket.callDispute?.callId || "").trim();
   if (!normalizedCallId) {

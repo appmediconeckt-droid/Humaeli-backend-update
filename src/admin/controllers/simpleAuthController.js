@@ -48,7 +48,7 @@ export const adminLogin = async (req, res) => {
     await logLogin({ email: normalizedEmail, admin, ipAddress: req.ip, status: "SUCCESS" });
     const token = generateAdminToken(admin?.email || process.env.ADMIN_EMAIL, admin?._id);
     res.json({ success: true, message: "Login successful", token,
-      admin: admin ? adminResponse(admin) : { email: process.env.ADMIN_EMAIL, role: "admin" } });
+      admin: admin ? adminResponse(admin) : { email: process.env.ADMIN_EMAIL, role: "superadmin" } });
 
   } catch (err) {
     res.status(500).json({
