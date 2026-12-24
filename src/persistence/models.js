@@ -27,6 +27,7 @@ export async function loadModels() {
   await import('../admin/models/AuditLog.js');
   await import('../admin/models/NotificationDelivery.js');
   await import('../admin/models/NotificationRule.js');
+  await import('../admin/models/PromotionJob.js');
   await import('../admin/models/Payout.js');
   await import('../admin/models/Review.js');
   await import('../admin/models/Settings.js');

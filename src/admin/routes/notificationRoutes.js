@@ -9,6 +9,7 @@ import {
   getNotificationRules,
   previewNotificationRule,
   sendPromotionNotification,
+  getPromotionJob,
   setNotificationRuleStatus,
   testNotificationRule,
   updateNotificationRule,
@@ -32,6 +33,7 @@ const authorizeInternalJob = (req, res, next) => {
 };
 
 router.post("/promotion", verifyAdminToken, sendPromotionNotification);
+router.get('/promotion/:id', verifyAdminToken, getPromotionJob);
 router.get("/deliveries", verifyAdminToken, getNotificationDeliveries);
 router.get("/deliveries/:id", verifyAdminToken, getNotificationDeliveryById);
 router.get(

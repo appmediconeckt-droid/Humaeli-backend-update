@@ -3,7 +3,7 @@ import { WalkinAppointment, FollowUp, Clinic } from '../models/clinicModels.js';
 import User from '../models/userModel.js';
 import { normalizeDateOfBirth } from '../services/patientDateOfBirthService.js';
 import { normalizeBookingSource } from '../services/doctorAnalyticsService.js';
-import { getActiveBreakDelayForAppointment } from '../services/doctorBreakService.js';
+import { getActiveBreakDelayForAppointment, getActiveDoctorBreak, calculateBreakDelayForAppointment } from '../services/doctorBreakService.js';
 import { withAppointmentBooking, bookingMinute } from '../services/appointmentConflictService.js';
 import { withAppointmentSlot, indiaDateTime, timeMinutes } from '../services/appointmentSlotService.js';
 import { notifyUpcomingQueuePatients, getConsultationTiming, findOtherActiveConsultation, emitQueueUpdated } from '../services/consultationTimingService.js';
@@ -57,7 +57,9 @@ export const getWalkinAppointments = handle(async (req, res) => {
   const rows = await WalkinAppointment.find({ doctor_id, ...(clinic_id ? { clinic_id } : {}), ...(req.query.date ? { appointment_date: dateOnly(req.query.date) } : {}) })
     .sort({ appointment_date: 1, appointment_time: 1, token_number: 1, createdAt: -1 })
     .lean();
-  res.json({ success: true, data: await Promise.all(rows.map(enrich)), total: rows.length });
+  const activeBreak = rows.length ? await getActiveDoctorBreak(doctor_id) : null;
+  const data = rows.map(row => ({ ...normalizeAppointmentLifecycle(jsonRecord(row), 'walkin'), ...calculateBreakDelayForAppointment(activeBreak, new Date(row.appointment_date + 'T' + row.appointment_time + '+05:30')) }));
+  res.json({ success: true, data, total: rows.length });
 });
 export const getWalkinAppointmentById = handle(async (req, res) => {
   const row = await WalkinAppointment.findOne({ _id: req.params.id, doctor_id: await scope(req) }).lean();

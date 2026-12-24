@@ -13,6 +13,9 @@ export const getActiveDoctorBreak = async doctorId => {
 };
 export const getActiveBreakDelayForAppointment = async (doctorId, date) => {
   const active = await getActiveDoctorBreak(doctorId);
+  return calculateBreakDelayForAppointment(active, date);
+};
+export const calculateBreakDelayForAppointment = (active, date) => {
   if (!active) return { delay_minutes: 0, original_appointment_at: date, estimated_start_at: date };
   const estimated = new Date(Math.max(new Date(date).getTime(), new Date(active.estimated_end_at).getTime()));
   return { delay_minutes: Math.max(0, Math.ceil((estimated - new Date(date)) / 60000)),

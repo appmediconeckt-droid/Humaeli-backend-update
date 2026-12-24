@@ -8,7 +8,8 @@ import NotificationRule, {
 import NotificationDelivery, {
   NOTIFICATION_DELIVERY_STATUSES,
 } from "../models/NotificationDelivery.js";
-import { sendPromotionNotificationToMainBackend } from "../services/mainBackendNotificationClient.js";
+import PromotionJob from '../models/PromotionJob.js';
+import { processPromotionJobs } from '../jobs/promotionJobWorker.js';
 import { processNotificationRule } from "../services/notificationRuleProcessor.js";
 
 const MAX_TITLE_LENGTH = 120;
@@ -250,36 +251,37 @@ export const sendPromotionNotification = async (req, res) => {
       payload.userIds = [];
     }
 
-    const result = await sendPromotionNotificationToMainBackend(payload);
-    if (!result.success) {
-      return res.status(result.status || 502).json({
-        success: false,
-        message: "Main Backend failed to send promotion notification",
-        data: {
-          audience: data.audience,
-          mainBackendStatus: result.status,
-          error: result.error,
-        },
-      });
-    }
-
-    return res.status(result.status || 200).json({
+    const job = await PromotionJob.create({ payload, createdBy: req.user?.email || '' });
+    const response = res.status(202).json({
       success: true,
-      message: "Promotion notification request sent to Main Backend",
+      message: "Promotion queued for delivery",
       data: {
+        jobId: String(job._id),
+        status: 'queued',
         audience: data.audience,
         selectedUserCount: data.selectedUserIds.length,
         selectedCounsellorCount: data.selectedCounsellorIds.length,
-        mainBackendStatus: result.status,
-        mainBackendResponse: result.body,
       },
     });
+    if (process.env.NODE_ENV !== 'test') setImmediate(() => processPromotionJobs().catch(error => console.error('Promotion worker failed:', error.message)));
+    return response;
   } catch (err) {
     return res.status(500).json({
       success: false,
       message: "Failed to process promotion notification request",
       error: getSafeError(err),
     });
+  }
+};
+
+export const getPromotionJob = async (req, res) => {
+  if (!mongoose.Types.ObjectId.isValid(req.params.id)) return res.status(400).json({ success: false, message: 'Invalid promotion job ID' });
+  try {
+    const job = await PromotionJob.findById(req.params.id).lean();
+    if (!job) return res.status(404).json({ success: false, message: 'Promotion job not found' });
+    return res.json({ success: true, data: { jobId: String(job._id), status: job.status, deliveredCount: job.deliveredCount, failedCount: job.failedCount, error: job.error, createdAt: job.createdAt, startedAt: job.startedAt, finishedAt: job.finishedAt } });
+  } catch (err) {
+    return res.status(500).json({ success: false, message: 'Failed to load promotion status', error: getSafeError(err) });
   }
 };
 

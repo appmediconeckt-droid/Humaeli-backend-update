@@ -538,6 +538,8 @@ app.use("/api/admin/refunds", adminRefundRoutes);
 // Appointment history is retained.
 export const startDatabaseJobs = createDatabaseStartup(mongoose.connection, async () => {
   if (process.env.NODE_ENV === "test") return;
+  const { startPromotionJobWorker } = await import('./admin/jobs/promotionJobWorker.js');
+  startPromotionJobWorker();
   const { reconcileFollowUps } = await import('./services/followUpLifecycle.js');
   let followUpRunning = false;
   const runFollowUpReconciliation = async () => {
