@@ -52,6 +52,7 @@ import { getMyTokenStatus } from "../controllers/tokenStatusController.js";
 import { submitDoctorRating, submitClinicRating, getDoctorRatingSummary, changeAppointmentRating } from "../controllers/doctorRatingController.js";
 import { requestPatientEmergency } from "../controllers/patientEmergencyController.js";
 import { cancelAppointmentManually } from '../controllers/manualAppointmentCancellationController.js';
+import { getDoctorDashboardSnapshot } from '../controllers/doctorDashboardSnapshot.js';
 
 import {
   authenticateToken,
@@ -64,6 +65,7 @@ import {
 } from "../middleware/authMiddleware.js";
 
 const router = express.Router();
+router.get('/doctor/dashboard-snapshot', protect, allowRoles('doctor'), getDoctorDashboardSnapshot);
 // Keep the two-segment endpoint distinct from appointment IDs; retain the old
 // URL for clients that have not refreshed yet.
 router.get(['/doctor/ratings-summary', '/doctor-ratings-summary'], protect, allowRoles('doctor'), getDoctorRatingSummary);
