@@ -2,10 +2,10 @@ import bcrypt from "bcryptjs";
 import User from "../models/User.js";
 import AdminProfile from '../models/AdminProfile.js';
 import AuditLog from "../models/AuditLog.js";
-import { generateAdminToken, verifyAdminPassword, hashPassword } from "../middleware/simpleAdminAuth.js";
-import fs from "fs";
-import path from "path";
-import { fileURLToPath } from "url";
+import { generateAdminToken, verifyAdminPassword, hashPassword , saveOwnerPasswordHash} from "../middleware/simpleAdminAuth.js";
+// import fs from "fs";
+// import path from "path";
+// import { fileURLToPath } from "url";
 
 const logLogin = async ({ email, admin, ipAddress, status }) => {
   try {
@@ -151,19 +151,19 @@ export const changePassword = async (req, res) => {
       return res.json({ success: true, message: "Password changed successfully" });
     }
 
-    const __dirname = path.dirname(fileURLToPath(import.meta.url));
-    const envPath = process.env.DOTENV_PATH
-      ? path.resolve(process.env.DOTENV_PATH)
-      : path.resolve(__dirname, "../../../.env");
-    let envContent = fs.readFileSync(envPath, "utf8");
-    const entry = `ADMIN_PASSWORD_HASH=${hashedPassword}`;
-    envContent = /^ADMIN_PASSWORD_HASH=.*$/m.test(envContent)
-      ? envContent.replace(/^ADMIN_PASSWORD_HASH=.*$/m, () => entry)
-      : `${envContent.trimEnd()}\n${entry}\n`;
-    fs.writeFileSync(envPath, envContent, "utf8");
+    // const __dirname = path.dirname(fileURLToPath(import.meta.url));
+    // const envPath = process.env.DOTENV_PATH
+    //   ? path.resolve(process.env.DOTENV_PATH)
+    //   : path.resolve(__dirname, "../../../.env");
+    // let envContent = fs.readFileSync(envPath, "utf8");
+    // const entry = `ADMIN_PASSWORD_HASH=${hashedPassword}`;
+    // envContent = /^ADMIN_PASSWORD_HASH=.*$/m.test(envContent)
+    //   ? envContent.replace(/^ADMIN_PASSWORD_HASH=.*$/m, () => entry)
+    //   : `${envContent.trimEnd()}\n${entry}\n`;
+    // fs.writeFileSync(envPath, envContent, "utf8");
 
-    process.env.ADMIN_PASSWORD_HASH = hashedPassword;
-
+    // process.env.ADMIN_PASSWORD_HASH = hashedPassword;
+await saveOwnerPasswordHash(hashedPassword);
     res.json({
       success: true,
       message: "Password changed successfully"

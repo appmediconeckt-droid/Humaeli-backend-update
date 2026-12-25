@@ -1,6 +1,7 @@
 import User from "../models/User.js";
 import jwt from "jsonwebtoken";
 import bcryptjs from "bcryptjs";
+import AdminProfile from "../models/AdminProfile.js";
 
 export const generateAdminToken = (email, id = null) => {
   return jwt.sign({ email, role: "admin", ...(id ? { id: String(id) } : {}) }, process.env.ADMIN_JWT_SECRET, {
@@ -37,8 +38,23 @@ export const verifyAdminToken = async (req, res, next) => {
   }
 };
 
+// export const verifyAdminPassword = async (password) => {
+//   return await bcryptjs.compare(password, process.env.ADMIN_PASSWORD_HASH);
+// };
+
 export const verifyAdminPassword = async (password) => {
-  return await bcryptjs.compare(password, process.env.ADMIN_PASSWORD_HASH);
+  // A password changed from the panel (stored in DB) overrides the env hash
+  const profile = await AdminProfile.findOne({ email: process.env.ADMIN_EMAIL }).lean();
+  const hash = profile?.passwordHash || process.env.ADMIN_PASSWORD_HASH;
+  return Boolean(hash) && await bcryptjs.compare(password, hash);
+};
+
+export const saveOwnerPasswordHash = async (passwordHash) => {
+  await AdminProfile.updateOne(
+    { email: process.env.ADMIN_EMAIL },
+    { $set: { passwordHash } },
+    { upsert: true, strict: false }
+  );
 };
 
 export const hashPassword = async (password) => {
