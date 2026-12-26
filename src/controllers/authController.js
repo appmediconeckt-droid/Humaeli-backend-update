@@ -1,4 +1,4 @@
-import { isSessionExpired, SESSION_IDLE_MS } from "../utils/sessionExpiry.js";
+﻿import { isSessionExpired, SESSION_IDLE_MS } from "../utils/sessionExpiry.js";
 import { attachDoctorRatings } from '../services/doctorRatingService.js';
 import { feeCurrency, validFee, isConsultationCurrency } from '../utils/consultationCurrency.js';
 import { emitResourceUpdated } from "../services/portalRealtimeService.js";
@@ -727,7 +727,7 @@ export const updateUserById = async (req, res) => {
           success: false,
         });
       }
-      // Avatar URL from generator (DiceBear etc.) — store directly, no file upload
+      // Avatar URL from generator (DiceBear etc.) â€” store directly, no file upload
       if (
         process.env.CLOUDINARY_CLOUD_NAME &&
         process.env.CLOUDINARY_API_KEY &&
@@ -1807,7 +1807,7 @@ export const sendPhoneOTP = async (req, res) => {
     const smsPhone = normalizedPhone.smsFormatted;
     const otp = otpService.generateOTP();
 
-    console.log(`📱 Sending Phone OTP to ${smsPhone}: ${otp}`);
+    console.log(`ðŸ“± Sending Phone OTP to ${smsPhone}: ${otp}`);
 
     userVerification.phoneNumber = formattedPhone;
     userVerification.formattedPhone = formattedPhone;
@@ -2054,7 +2054,7 @@ export const verifyPhoneOTP = async (req, res) => {
       verifiedUsersStore.set(foundEmail, userVerification);
 
       // DEBUG: Log the verification status
-      console.log(`✅ Phone verified for ${foundEmail}`);
+      console.log(`âœ… Phone verified for ${foundEmail}`);
       console.log(`Verification data:`, {
         isEmailVerified: userVerification.isEmailVerified,
         isPhoneVerified: userVerification.isPhoneVerified,
@@ -2071,7 +2071,7 @@ export const verifyPhoneOTP = async (req, res) => {
         expiresAt: Date.now() + 60 * 60 * 1000,
       });
       console.log(
-        `⚠️ Created new verification entry for ${foundEmail} (email verification missing)`,
+        `âš ï¸ Created new verification entry for ${foundEmail} (email verification missing)`,
       );
     }
 
@@ -2223,7 +2223,7 @@ export const completeRegistration = async (req, res) => {
     }
 
     // DEBUG: Check what's in verifiedUsersStore
-    console.log(`🔍 Checking verification for email: ${email}`);
+    console.log(`ðŸ” Checking verification for email: ${email}`);
     // console.log(`All verified users:`, Array.from(verifiedUsersStore.keys()));
 
     const userVerification = verifiedUsersStore.get(normalizedEmail);
@@ -2253,7 +2253,7 @@ export const completeRegistration = async (req, res) => {
         isExpired: Date.now() > userVerification.expiresAt,
       });
     } else {
-      console.log(`❌ No verification data found for ${email}`);
+      console.log(`âŒ No verification data found for ${email}`);
     }
 
     // Check if verification exists and is complete
@@ -2418,13 +2418,13 @@ export const completeRegistration = async (req, res) => {
     // Profile photo handling.
     //
     // Multer + CloudinaryStorage already uploaded the file to Cloudinary by
-    // the time we reach this controller — req.file.path is the secure URL
+    // the time we reach this controller â€” req.file.path is the secure URL
     // and req.file.filename is the public_id. We just need to persist them
     // on the user. (Old code re-uploaded via req.file.buffer, which doesn't
     // exist with CloudinaryStorage, so the upload always failed silently or
     // returned "Invalid file data".)
     //
-    // Photo is allowed for BOTH roles — patients can add one too if the UI
+    // Photo is allowed for BOTH roles â€” patients can add one too if the UI
     // collects it; we just don't require it.
     if (req.file && req.file.path) {
       userData.profilePhoto = {
@@ -2527,7 +2527,7 @@ export const completeRegistration = async (req, res) => {
   }
 };
 
-/// ================= LOGIN USER (One‑device policy – now only *detect*) =================
+/// ================= LOGIN USER (Oneâ€‘device policy â€“ now only *detect*) =================
 const WEB_SESSION_STALE_MS = SESSION_IDLE_MS;
 
 const expireStaleLoginSessions = async (userId) => {
@@ -2544,6 +2544,7 @@ const expireStaleLoginSessions = async (userId) => {
       ],
     };
   const staleSessions = await Session.find(staleFilter).select('_id').lean();
+  if (!staleSessions.length) return;
   const result = await Session.updateMany(
     staleFilter,
     { $set: { isActive: false, logoutAt: new Date() } },
@@ -2616,7 +2617,7 @@ export const loginUser = async (req, res) => {
       );
       await revokeUserSessions(user._id, [activeSession._id]);
     } else if (activeSession) {
-      // Do NOT log the user out here – just tell the client what to do
+      // Do NOT log the user out here â€“ just tell the client what to do
       return res.status(409).json({
         message: "Already login",
         needLogout: true, // client can use this flag to show the modal
@@ -2624,7 +2625,7 @@ export const loginUser = async (req, res) => {
       });
     }
 
-    // ---- No other session → normal login ----
+    // ---- No other session â†’ normal login ----
     const sessionId = new mongoose.Types.ObjectId();
     const accessToken = generateAccessToken(
       user._id,
@@ -2649,11 +2650,11 @@ export const loginUser = async (req, res) => {
     await markUserOnline(user);
 
     // Optional: if client sends GPS on login, store it (and append history event=login)
-    await saveLoginLocationIfProvided({ req, userId: user._id });
+    void saveLoginLocationIfProvided({ req, userId: user._id }).catch((error) => console.error("Login location save failed:", error.message));
 
     setAuthCookies(res, accessToken, refreshToken);
 
-    await logUserLogin(req, user, 'password');
+    void logUserLogin(req, user, 'password');
 
     return res.status(200).json({
       message: "Login successful",
@@ -2677,8 +2678,8 @@ export const loginUser = async (req, res) => {
 // Frontend sends Google ID token (from Google Sign-In SDK).
 // Flow:
 //   1. Verify token with Google
-//   2. If user with email exists → auto-merge (set googleId if missing, log them in)
-//   3. If new email → create account (email auto-verified, phone optional, profile incomplete)
+//   2. If user with email exists â†’ auto-merge (set googleId if missing, log them in)
+//   3. If new email â†’ create account (email auto-verified, phone optional, profile incomplete)
 //   4. Enforce one-device policy (same as /login)
 export const googleAuth = async (req, res) => {
   try {
@@ -2746,7 +2747,7 @@ export const googleAuth = async (req, res) => {
     // appear:
     //   (a) User signs up via Google as a@gmail.com, later changes their
     //       backend email to b@yahoo.com. Signing in again with the same
-    //       Google account works (googleId matches) — but their backend
+    //       Google account works (googleId matches) â€” but their backend
     //       email is no longer the Google email. That's expected.
     //   (b) Worse: a stranger owns a Google account for b@yahoo.com. They
     //       click "Sign in with Google" and Google sends us their sub
@@ -2764,7 +2765,7 @@ export const googleAuth = async (req, res) => {
       if (byEmail) {
         if (byEmail.googleId && byEmail.googleId !== googleId) {
           // The email belongs to an account already linked to a different
-          // Google identity. Do not merge — that would let any Google user
+          // Google identity. Do not merge â€” that would let any Google user
           // who happens to know this email take over the account.
           return res.status(409).json({
             message:
@@ -2778,7 +2779,7 @@ export const googleAuth = async (req, res) => {
     }
 
     if (user) {
-      // Role mismatch guard — same contract as /login. If the client said
+      // Role mismatch guard â€” same contract as /login. If the client said
       // "user" but the existing account is a counsellor (or vice-versa),
       // refuse rather than silently logging them in to the wrong dashboard.
       if (user.role !== requestedRole) {
@@ -2794,7 +2795,7 @@ export const googleAuth = async (req, res) => {
       // Auto-merge: existing local account (no googleId yet), link Google.
       if (!user.googleId) {
         user.googleId = googleId;
-        // Don't overwrite authProvider for existing local users — they can use both.
+        // Don't overwrite authProvider for existing local users â€” they can use both.
         // Patient users stay avatar-only, so Google pictures are never copied.
         if (user.role !== "user" && !user.profilePhoto?.url && picture) {
           user.profilePhoto = { url: picture, publicId: null };
@@ -2865,7 +2866,7 @@ export const googleAuth = async (req, res) => {
       user = await User.create(newUserData);
     }
 
-    // 4. One-device policy — Google variant.
+    // 4. One-device policy â€” Google variant.
     //
     // For local /login we return 409 "Already login" and force the user
     // through an email-OTP confirmation before killing the other device's
@@ -2876,7 +2877,7 @@ export const googleAuth = async (req, res) => {
     // verified the user's identity (we just verified the ID token above).
     // Requiring an extra OTP on top of that is redundant friction. So
     // here we silently terminate any other active sessions and proceed
-    // to issue a fresh one — same end state as local login + OTP, just
+    // to issue a fresh one â€” same end state as local login + OTP, just
     // without the extra round-trip.
     await Session.updateMany(
       { userId: user._id, isActive: true },
@@ -2908,11 +2909,11 @@ export const googleAuth = async (req, res) => {
     await markUserOnline(user);
 
     // Optional: capture login location if GPS sent in body
-    await saveLoginLocationIfProvided({ req, userId: user._id });
+    void saveLoginLocationIfProvided({ req, userId: user._id }).catch((error) => console.error("Login location save failed:", error.message));
 
     setAuthCookies(res, accessToken, refreshToken);
 
-    await logUserLogin(req, user, 'Google');
+    void logUserLogin(req, user, 'Google');
 
     return res.status(200).json({
       message: user.profileCompleted
@@ -3170,7 +3171,7 @@ export const unlinkGoogleAccount = async (req, res) => {
     if (!stored) {
       return res.status(400).json({
         success: false,
-        message: "No OTP found — request a new one",
+        message: "No OTP found â€” request a new one",
       });
     }
     if (Date.now() > stored.expiresAt) {
@@ -3224,11 +3225,11 @@ export const logoutOtherDevicesAndSendOTP = async (req, res) => {
 
     try {
       await otpService.sendLoginOTP(email, otp);
-      console.log(`✅ OTP email sent successfully to ${email}`);
+      console.log(`âœ… OTP email sent successfully to ${email}`);
     } catch (emailError) {
       await clearLoginOTP(user._id);
       console.error(
-        `❌ Failed to send OTP email to ${email}:`,
+        `âŒ Failed to send OTP email to ${email}:`,
         emailError.message,
       );
       return res.status(500).json({
@@ -3246,7 +3247,7 @@ export const logoutOtherDevicesAndSendOTP = async (req, res) => {
       email,
     });
   } catch (err) {
-    console.error("❌ logoutOtherDevices error:", err);
+    console.error("âŒ logoutOtherDevices error:", err);
     return res
       .status(500)
       .json({ message: "Server error", success: false, error: err.message });
@@ -3268,7 +3269,7 @@ export const verifyLoginOTP = async (req, res) => {
     if (!stored) {
       return res
         .status(400)
-        .json({ message: "No OTP found – request a new one", success: false });
+        .json({ message: "No OTP found â€“ request a new one", success: false });
     }
 
     if (Date.now() > stored.expiresAt.getTime()) {
@@ -3294,7 +3295,7 @@ export const verifyLoginOTP = async (req, res) => {
     );
     await revokeUserSessions(user._id);
 
-    // OTP is valid → create a **new** session for this device
+    // OTP is valid â†’ create a **new** session for this device
     const sessionId = new mongoose.Types.ObjectId();
     const accessToken = generateAccessToken(
       user._id,
@@ -3321,11 +3322,11 @@ export const verifyLoginOTP = async (req, res) => {
     await clearLoginOTP(user._id);
 
     // Optional: if client sends GPS on OTP-login, store it (and append history event=login)
-    await saveLoginLocationIfProvided({ req, userId: user._id });
+    void saveLoginLocationIfProvided({ req, userId: user._id }).catch((error) => console.error("Login location save failed:", error.message));
 
     setAuthCookies(res, accessToken, refreshToken);
 
-    await logUserLogin(req, user, 'OTP');
+    void logUserLogin(req, user, 'OTP');
 
     // Return the tokens and user info (useful for Postman or SPA)
     return res.status(200).json({
@@ -3375,7 +3376,7 @@ export const refreshAccessToken = async (req, res) => {
       return res.status(401).json({ message: "User not found" });
     }
 
-    // ✅ FIXED: Pass sessionId to generateAccessToken
+    // âœ… FIXED: Pass sessionId to generateAccessToken
     const newAccessToken = generateAccessToken(user._id, session._id, user.role);
     const newRefreshToken = generateRefreshToken(user._id, session._id, user.role);
 
@@ -3447,8 +3448,8 @@ export const logout = async (req, res) => {
     const sessionId = req.sessionId;
     const refreshToken = req.cookies?.refreshToken;
 
-    // console.log("🔓 Logout - UserId from request:", userId);
-    // console.log("🔓 Logout - Refresh token present:", !!refreshToken);
+    // console.log("ðŸ”“ Logout - UserId from request:", userId);
+    // console.log("ðŸ”“ Logout - Refresh token present:", !!refreshToken);
 
     // If no userId but we have refresh token, try to decode it
     if (!userId && refreshToken) {
@@ -3456,11 +3457,11 @@ export const logout = async (req, res) => {
         const decoded = jwt.verify(refreshToken, process.env.REFRESH_SECRET);
         userId = decoded.userId;
         console.log(
-          "✅ Got userId from refresh token in logout function:",
+          "âœ… Got userId from refresh token in logout function:",
           userId,
         );
       } catch (error) {
-        console.log("⚠️ Could not decode refresh token:", error.message);
+        console.log("âš ï¸ Could not decode refresh token:", error.message);
       }
     }
 
@@ -3481,10 +3482,10 @@ export const logout = async (req, res) => {
             { isActive: false, logoutAt: new Date() },
           );
           console.log(
-            `✅ All ${allResult.modifiedCount} sessions invalidated for user: ${userId}`,
+            `âœ… All ${allResult.modifiedCount} sessions invalidated for user: ${userId}`,
           );
         } else {
-          console.log(`✅ Specific session invalidated for user: ${userId}`);
+          console.log(`âœ… Specific session invalidated for user: ${userId}`);
         }
       } else {
         // No refresh token provided, invalidate ALL active sessions
@@ -3493,23 +3494,24 @@ export const logout = async (req, res) => {
           { isActive: false, logoutAt: new Date() },
         );
         console.log(
-          `✅ All ${result.modifiedCount} sessions invalidated for user: ${userId}`,
+          `âœ… All ${result.modifiedCount} sessions invalidated for user: ${userId}`,
         );
       }
-      await revokeUserSessions(userId, sessionId ? [sessionId] : null);
+      await Promise.all([
+        revokeUserSessions(userId, sessionId ? [sessionId] : null),
+        markUserOfflineIfNoActiveSessions(userId),
+      ]);
     } else {
-      console.log("⚠️ No userId found, skipping session invalidation");
+      console.log("âš ï¸ No userId found, skipping session invalidation");
     }
-
-    await markUserOfflineIfNoActiveSessions(userId);
 
     clearAuthCookies(res);
 
     if (req.user?._id) {
-      await logUserActivity(req, req.user, 'LOGOUT', 'Logged out from current device');
+      void logUserActivity(req, req.user, 'LOGOUT', 'Logged out from current device');
     }
 
-    console.log("✅ Cookies cleared successfully");
+    console.log("âœ… Cookies cleared successfully");
 
     return res.status(200).json({
       message: "Logged out successfully",
@@ -3551,8 +3553,6 @@ export const logoutAllDevices = async (req, res) => {
       { isActive: false, logoutAt: new Date() },
     );
     await revokeUserSessions(userId);
-    await markUserOfflineIfNoActiveSessions(userId);
-
     clearAuthCookies(res);
 
     if (req.user?._id) {
@@ -4493,7 +4493,7 @@ export const refreshAccessTokenHandler = refreshAccessToken;
 export const resendOTPS = resendEmailOTP;
 export const checkVerificationStatus = checkRegistrationStatus;
 
-// ──────────────────────────────────────────────────────────────────────────
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 // PROFILE-CHANGE OTP FLOW
 //
 // When a logged-in user edits their email or phone in the dashboard, we
@@ -4509,7 +4509,7 @@ export const checkVerificationStatus = checkRegistrationStatus;
 //      entry is consumed (delete-once semantics)
 //
 // Auth middleware guarantees req.user is populated.
-// ──────────────────────────────────────────────────────────────────────────
+// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 const profileChangeKey = (userId, field) => `${String(userId)}:${field}`;
 
@@ -4739,7 +4739,7 @@ export const verifyProfileChangeOTP = async (req, res) => {
         .json({ success: false, message: "Invalid OTP" });
     }
 
-    // Mark as verified — updateUserById will consume this on Save.
+    // Mark as verified â€” updateUserById will consume this on Save.
     verifiedProfileChanges.set(key, {
       newValue: normalisedNew,
       expiresAt: Date.now() + PROFILE_CHANGE_VERIFIED_TTL_MS,

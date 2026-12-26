@@ -1,4 +1,4 @@
-import { emitResourceUpdated } from "../services/portalRealtimeService.js";
+﻿import { emitResourceUpdated } from "../services/portalRealtimeService.js";
 import { sendWalletRefundStatusNotification } from "../services/walletRefundNotificationService.js";
 import Razorpay from 'razorpay';
 import crypto from 'crypto';
@@ -96,7 +96,7 @@ export const createOrder = async (req, res) => {
         if (!Number.isFinite(amount) || amount < MINIMUM_WALLET_TOP_UP) {
             return res.status(400).json({
                 success: false,
-                message: `Minimum wallet top-up amount is ₹${MINIMUM_WALLET_TOP_UP}`,
+                message: `Minimum wallet top-up amount is â‚¹${MINIMUM_WALLET_TOP_UP}`,
                 minimumAmount: MINIMUM_WALLET_TOP_UP,
             });
         }
@@ -187,7 +187,7 @@ export const verifyPayment = async (req, res) => {
                 recipientId: userId,
                 type: 'payment',
                 title: 'Wallet payment successful',
-                message: `₹${transaction.amount.toFixed(2)} was added to your wallet.`,
+                message: `â‚¹${transaction.amount.toFixed(2)} was added to your wallet.`,
                 data: {
                     transactionId: transaction._id,
                     amount: transaction.amount,
@@ -482,23 +482,13 @@ export const requestWalletRefund = async (req, res) => {
     }
 
     try {
-        const existing = await Transaction.findOne({
-            userId,
-            type: 'refund',
-            'metadata.refundRequest': true,
-            'metadata.refundStatus': { $in: ['pending', 'approved', 'processing'] }
-        }).lean();
-        if (existing) {
-            return res.status(409).json({ success: false, message: 'A refund request is already under review' });
-        }
-
         const user = await User.findOneAndUpdate(
-            { _id: userId, walletBalance: { $gte: amount }, activeWalletRefundRequest: { $ne: true } },
-            { $inc: { walletBalance: -amount }, $set: { activeWalletRefundRequest: true } },
+            { _id: userId, walletBalance: { $gte: amount } },
+            { $inc: { walletBalance: -amount } },
             { returnDocument: 'after' }
         );
         if (!user) {
-            return res.status(409).json({ success: false, message: 'Insufficient balance or a refund request is already under review' });
+            return res.status(409).json({ success: false, message: 'Insufficient wallet balance' });
         }
 
         let transaction;
@@ -518,7 +508,7 @@ export const requestWalletRefund = async (req, res) => {
                 }
             });
         } catch (error) {
-            await User.updateOne({ _id: userId }, { $inc: { walletBalance: amount }, $set: { activeWalletRefundRequest: false } });
+            await User.updateOne({ _id: userId }, { $inc: { walletBalance: amount } });
             throw error;
         }
 
@@ -827,7 +817,7 @@ export const requestWithdrawal = async (req, res) => {
         res.status(200).json({
             success: true,
             message: payoutType === 'instant'
-                ? `Instant withdrawal submitted. You will receive ₹${netAmount.toFixed(2)} within ${payoutConfig.etaMinutes} minutes.`
+                ? `Instant withdrawal submitted. You will receive â‚¹${netAmount.toFixed(2)} within ${payoutConfig.etaMinutes} minutes.`
                 : 'Standard withdrawal request submitted',
             balance: updatedCounselor.walletBalance,
             withdrawal: transaction,

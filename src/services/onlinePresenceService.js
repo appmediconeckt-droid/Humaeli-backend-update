@@ -1,4 +1,4 @@
-import User from "../models/userModel.js";
+﻿import User from "../models/userModel.js";
 import { notifyCounselorSubscribersOnline } from "./counselorOnlineNotificationService.js";
 
 // Return the previous state atomically so login, HTTP and socket activity do
@@ -10,7 +10,7 @@ export const markUserOnlineAndNotify = async (userId) => {
 
   if (previous && !previous.isOnline &&
       ["counsellor", "counselor"].includes(previous.role)) {
-    await notifyCounselorSubscribersOnline(userId).catch((error) => {
+    void notifyCounselorSubscribersOnline(userId).catch((error) => {
       console.error("Counselor online notification failed:", error.message);
     });
   }
