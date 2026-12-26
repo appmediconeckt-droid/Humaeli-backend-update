@@ -1,4 +1,4 @@
-﻿import { isSessionExpired, SESSION_IDLE_MS } from "../utils/sessionExpiry.js";
+import { isSessionExpired, SESSION_IDLE_MS } from "../utils/sessionExpiry.js";
 import { attachDoctorRatings } from '../services/doctorRatingService.js';
 import { feeCurrency, validFee, isConsultationCurrency } from '../utils/consultationCurrency.js';
 import { emitResourceUpdated } from "../services/portalRealtimeService.js";
@@ -2567,6 +2567,7 @@ export const loginUser = async (req, res) => {
     }
 
     const user = await User.findOne({ email });
+    req.recordAuthStage?.("user_lookup");
 
     if (!user) {
       return res.status(401).json({
@@ -2593,21 +2594,17 @@ export const loginUser = async (req, res) => {
     }
 
     const match = await bcrypt.compare(password, user.password);
+    req.recordAuthStage?.("password_check");
     if (!match) {
       return res
         .status(401)
         .json({ message: "Invalid password", success: false });
     }
 
-    // A browser may close without completing /logout. Expire sessions whose
-    // heartbeat stopped before applying the one-device policy.
+    // Expire stale sessions before enforcing the one-device policy.
     await expireStaleLoginSessions(user._id);
-
-    // ---- One-device policy: detect any *live* active session ----
-    const activeSession = await Session.findOne({
-      userId: user._id,
-      isActive: true,
-    });
+    const activeSession = await Session.findOne({ userId: user._id, isActive: true });
+    req.recordAuthStage?.("session_check");
 
     const deviceId = req.get?.('x-device-id') || null;
     if (activeSession && deviceId && activeSession.deviceId === deviceId) {
@@ -2647,7 +2644,9 @@ export const loginUser = async (req, res) => {
       deviceId: req.get?.('x-device-id') || null,
       lastActivityAt: new Date(),
     });
+    req.recordAuthStage?.("session_create");
     await markUserOnline(user);
+    req.recordAuthStage?.("presence");
 
     // Optional: if client sends GPS on login, store it (and append history event=login)
     void saveLoginLocationIfProvided({ req, userId: user._id }).catch((error) => console.error("Login location save failed:", error.message));
@@ -3443,6 +3442,7 @@ export const sessionHeartbeat = async (req, res) => {
 // ================= LOGOUT (FIXED - Properly invalidates session) =================
 export const logout = async (req, res) => {
   try {
+    req.recordAuthStage?.("auth_middleware");
     // Get userId from request (set by auth middleware)
     let userId = req.userId || req.user?._id;
     const sessionId = req.sessionId;
@@ -3468,35 +3468,13 @@ export const logout = async (req, res) => {
     // Invalidate the current device session and immediately disconnect its
     // sockets and deactivate its registered push token(s).
     if (userId) {
-      if (refreshToken) {
-        // Invalidate the specific session with this refresh token
-        const result = await Session.updateOne(
-          { userId, refreshToken, isActive: true },
-          { isActive: false, logoutAt: new Date() },
-        );
-
-        if (result.modifiedCount === 0) {
-          // If no specific session found, invalidate all active sessions for this user
-          const allResult = await Session.updateOne(
-            { _id: sessionId, userId, isActive: true },
-            { isActive: false, logoutAt: new Date() },
-          );
-          console.log(
-            `âœ… All ${allResult.modifiedCount} sessions invalidated for user: ${userId}`,
-          );
-        } else {
-          console.log(`âœ… Specific session invalidated for user: ${userId}`);
-        }
-      } else {
-        // No refresh token provided, invalidate ALL active sessions
-        const result = await Session.updateOne(
-          { _id: sessionId, userId, isActive: true },
-          { isActive: false, logoutAt: new Date() },
-        );
-        console.log(
-          `âœ… All ${result.modifiedCount} sessions invalidated for user: ${userId}`,
-        );
-      }
+      // The authenticated middleware already identifies the current session.
+      // Updating it directly avoids a token lookup and a possible second write.
+      await Session.updateOne(
+        { _id: sessionId, userId, isActive: true },
+        { $set: { isActive: false, logoutAt: new Date() } },
+      );
+      req.recordAuthStage?.("session_invalidate");
       await Promise.all([
         revokeUserSessions(userId, sessionId ? [sessionId] : null),
         markUserOfflineIfNoActiveSessions(userId),
@@ -3505,6 +3483,7 @@ export const logout = async (req, res) => {
       console.log("âš ï¸ No userId found, skipping session invalidation");
     }
 
+    req.recordAuthStage?.("session_cleanup");
     clearAuthCookies(res);
 
     if (req.user?._id) {

@@ -62,6 +62,23 @@ import {
 } from "../middleware/multerConfig.js";
 
 export const authRoutes = express.Router();
+
+// Log slow auth requests without recording credentials or tokens.
+const timeAuthRequest = (req, res, next) => {
+  const started = process.hrtime.bigint();
+  let previous = started;
+  const stages = [];
+  req.recordAuthStage = (name) => {
+    const now = process.hrtime.bigint();
+    stages.push(`${name}=${Math.round(Number(now - previous) / 1e6)}ms`);
+    previous = now;
+  };
+  res.once('finish', () => {
+    const milliseconds = Number(process.hrtime.bigint() - started) / 1e6;
+    if (milliseconds >= 1000) console.warn(`[auth] ${req.path} status=${res.statusCode} duration_ms=${Math.round(milliseconds)} ${stages.join(" ")}`);
+  });
+  next();
+};
 authRoutes.post('/nearby-professionals', authMiddleware, getNearbyProfessionals);
 authRoutes.get('/me/vitals', authMiddleware, authorizeRoles('user'), getMyVitals);
 authRoutes.get('/me/dashboard', authMiddleware, authorizeRoles('user'), getPatientDashboard);
@@ -75,7 +92,7 @@ authRoutes.post("/complete-registration",uploadProfilePhoto,completeRegistration
 
 // AUTHENTICATION ROUTES
 authRoutes.post("/register", register);
-authRoutes.post("/login", login);
+authRoutes.post("/login", timeAuthRequest, login);
 // Google OAuth (signup + login in one endpoint — handles both new and existing users)
 authRoutes.post("/google", googleAuth);
 authRoutes.post("/google/relink", authMiddleware, relinkGoogleAccount);
@@ -85,7 +102,7 @@ authRoutes.post("/google/unlink", authMiddleware, unlinkGoogleAccount);
 authRoutes.post("/logout-other-devices", logoutOtherDevicesAndSendOTP);
 authRoutes.post("/verify-login-otp", verifyLoginOTP);
 
-authRoutes.post("/logout", authMiddleware, logout);
+authRoutes.post("/logout", timeAuthRequest, authMiddleware, logout);
 authRoutes.post("/session-heartbeat", authMiddleware, sessionHeartbeat);
 // Password management for both users and counsellors
 authRoutes.post("/setPassword", authMiddleware, setPassword);
